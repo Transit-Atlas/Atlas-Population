@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { boundedDistances, countedAndNot, gridCsv, gridForArea, slotOf, stopBestTiers } from '../src/grid.mjs';
+import { readDbf as readDbfForTest } from '../src/population.mjs';
+
+const r = { tiers: [10, 15, 30], periods: ['amPeak', 'midday'], days: ['Weekday', 'Sunday'] };
+
+// A stand-in for the map's code: a row passes at N in a period when its routeFilterHeadwayByPeriod there is <= N.
+const code = {
+  normalizeRouteFilterFeatures() {},
+  routeGroupKey: (short, id) => short ?? id,
+  featurePassesHeadwayFilter: (p, period, max) => (p.routeFilterHeadwayByPeriod?.[period] ?? Infinity) <= max,
+  routePassesHeadwayFilter(rows, period, day, max) { return rows.some(p => (day == null || p.day === day) && code.featurePassesHeadwayFilter(p, period, max)); },
+  decodeStopRuns: mask => mask,
+};
+const row = (props) => ({ properties: { day: 'Weekday', routeShortName: '1', stopOrder: ['a', 'b', 'c'], ...props } });
+
+test('a stop takes the tightest tier any one route there passes, per day and period', () => {
+  const best = stopBestTiers([
+    row({ routeFilterHeadwayByPeriod: { amPeak: 12, midday: 25 } }),
+    row({ routeShortName: '2', stopOrder: ['c', 'd'], routeFilterHeadwayByPeriod: { amPeak: 8 } }),
+  ], code, r);
+  assert.equal(best.get('a')[slotOf(r, 'Weekday', 'amPeak')], 1); // 12 -> every 15
+  assert.equal(best.get('a')[slotOf(r, 'Weekday', 'midday')], 2); // 25 -> every 30
+  assert.equal(best.get('c')[slotOf(r, 'Weekday', 'amPeak')], 0); // route 2's every 8 -> every 10; not 12 + 8 added up
+  assert.equal(best.get('d')[slotOf(r, 'Weekday', 'midday')], -1);
+  assert.equal(best.get('a')[slotOf(r, 'Sunday', 'amPeak')], -1); // no Sunday rows
+});
+
+test('a route that passes only on its trunk counts only its trunk stops at that tier', () => {
+  const best = stopBestTiers([row({ routeFilterHeadwayByPeriod: { amPeak: 20 }, routeTrunkHeadwayByPeriod: { amPeak: 9 }, trunkStopMask: [0, 1, 1] })], code, r);
+  const s = slotOf(r, 'Weekday', 'amPeak');
+  assert.equal(best.get('a')[s], 2); // its own value, 20 -> every 30
+  assert.equal(best.get('b')[s], 0); // trunk, 9 -> every 10
+});
+
+test('walking distances stop at the limit and only touch what they reach', () => {
+  const g = { nodes: [{ edges: [[1, 150]] }, { edges: [[0, 150], [2, 300]] }, { edges: [[1, 300]] }] };
+  const dist = new Float64Array(3).fill(Infinity);
+  const touched = boundedDistances(g, [[0, 20]], 400, dist);
+  assert.deepEqual([...dist], [20, 170, Infinity]);
+  assert.deepEqual(touched.sort(), [0, 1]);
+});
+
+test('the grid counts people at each distance, tier or better, and keeps the whole area as the base', () => {
+  // Three nodes on a line, 100 m apart, at the equator; one stop at node 0 with every 10 on weekday mornings.
+  const deg = 100 / 111_195;
+  const g = { nodes: [0, 1, 2].map(i => ({ point: [i * deg, 0], edges: [] })) };
+  g.nodes[0].edges.push([1, 100]); g.nodes[1].edges.push([0, 100], [2, 100]); g.nodes[2].edges.push([1, 100]);
+  const nearest = (gr, p) => { let b = null; gr.nodes.forEach((n, id) => { const m = Math.abs(n.point[0] - p[0]) * 111_195; if (!b || m < b.metres) b = { id, metres: m }; }); return b; };
+  const best = new Int8Array(4).fill(-1); best[slotOf(r, 'Weekday', 'amPeak')] = 0;
+  const points = [{ population: 10, point: [0, 0], area: 'X' }, { population: 5, point: [2 * deg, 0], area: 'X' }, { population: 100, point: [1, 0], area: 'X' }];
+  const { areas } = gridForArea({ points, stops: [{ lon: 0, lat: 0, best }], g, nearest, r, distances: [150, 250] });
+  assert.equal(areas.X.population, 115);
+  const at = (tier, period = 'amPeak') => areas.X.rows.find(x => x.day === 'Weekday' && x.period === period && x.tier === tier).within;
+  assert.deepEqual(at(10), { 150: 10, 250: 15 });
+  assert.deepEqual(at(30), { 150: 10, 250: 15 }); // every 10 counts at every 30 too
+  assert.deepEqual(at(10, 'midday'), { 150: 0, 250: 0 });
+  assert.match(gridCsv(areas, [150, 250]).split('\n')[1], /^"X",115,Weekday,amPeak,10,10,8\.70,15,13\.04$/);
+});
+
+test('agencies not shown publicly are listed by name, with why, and the rest counted', () => {
+  const { counted, notCounted } = countedAndNot([
+    { slug: 'a', name: 'A', region: 'Ontario' },
+    { slug: 'b', name: 'B', region: 'Texas', hiddenInProduction: true, hiddenReason: 'no route lines' },
+    { slug: 'c', name: 'C', region: 'Île-de-France', hiddenInProduction: true },
+    { slug: 'd', name: 'D', region: 'Ohio', hiddenInProduction: true },
+  ]);
+  assert.deepEqual(counted.map(a => a.slug), ['a']);
+  assert.deepEqual(notCounted.map(a => [a.slug, a.reason]), [['d', 'hidden on the public map'], ['b', 'no route lines']]);
+});
+
+test('reads a dBASE table', () => {
+  // Header: 32 bytes + 2 fields × 32 + terminator; one record.
+  const fields = [['POP20', 4], ['GEOID20', 3]];
+  const headerLen = 32 + fields.length * 32 + 1, recordLen = 1 + 7;
+  const buf = Buffer.alloc(headerLen + recordLen);
+  buf.writeUInt32LE(1, 4); buf.writeUInt16LE(headerLen, 8); buf.writeUInt16LE(recordLen, 10);
+  fields.forEach(([name, len], i) => { buf.write(name, 32 + i * 32, 'latin1'); buf[32 + i * 32 + 16] = len; });
+  buf[32 + fields.length * 32] = 0x0d;
+  buf.write(' ' + '  12' + 'abc', headerLen, 'latin1');
+  assert.deepEqual(readDbfForTest(buf), [{ POP20: '12', GEOID20: 'abc' }]);
+});

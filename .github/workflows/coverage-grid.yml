@@ -1,0 +1,202 @@
+# The US + Canada coverage grid (CIV-3110): people within 200/400/600 m walking distance of a stop at each Atlas tier or
+# better, for every time period and day type, by state/province and country. One job per state, province and territory,
+# so country totals are whole countries. Read-only against Atlas: the only secrets are the read-only R2 keys (Atlas's
+# published files, and the StatCan fallback copy). Runs only when started by hand, after the hidden-agency check
+# (CIV-3238) has made the checked agencies public. Method and sources: research/canada-transit-coverage-2026-09/GRID.md
+name: Coverage grid
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'smoke runs District of Columbia and Prince Edward Island; full runs every state, province and territory.'
+        type: choice
+        options: [smoke, full]
+        default: smoke
+      areas:
+        description: 'Optional, full mode: comma-separated areas to run instead of all (e.g. "Ontario,Texas").'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-grid
+  cancel-in-progress: false
+
+env:
+  STUDY: docs/research/canada-transit-coverage-2026-09
+  NODE_OPTIONS: --max-old-space-size=12288
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      areas: ${{ steps.matrix.outputs.areas }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Civic-Minds/Atlas
+          ref: main
+      - uses: actions/checkout@v4
+        with:
+          path: editorial
+      - name: Put the study at its Atlas path
+        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:agency-index
+      - name: The agencies counted, and the ones not counted, by name
+        run: cd $STUDY && node src/not-counted.mjs --index ../../../public/data/index.json --out output/grid/agencies
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-agencies
+          path: ${{ env.STUDY }}/output/grid/agencies
+          retention-days: 30
+      - name: Build the job matrix
+        id: matrix
+        env:
+          MODE: ${{ inputs.mode }}
+          AREAS_INPUT: ${{ inputs.areas }}
+        run: |
+          [[ "$AREAS_INPUT" =~ ^[A-Za-z\ ,]*$ ]] || { echo "Bad areas: $AREAS_INPUT"; exit 1; }
+          cd $STUDY && node --input-type=module -e "
+            const { US_STATE_FIPS } = await import('./src/bundles.mjs');
+            const { PRUID } = await import('./src/population.mjs');
+            const all = [...Object.keys(US_STATE_FIPS), ...Object.keys(PRUID).filter(n => n !== 'Newfoundland')].sort();
+            let areas = process.env.MODE === 'smoke' ? ['District of Columbia', 'Prince Edward Island']
+              : process.env.AREAS_INPUT ? process.env.AREAS_INPUT.split(',').map(s => s.trim()).filter(a => all.includes(a)) : all;
+            (await import('node:fs')).appendFileSync(process.env.GITHUB_OUTPUT, 'areas=' + JSON.stringify(areas) + '\n');
+            console.log(areas);
+          "
+
+  area:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        area: ${{ fromJSON(needs.plan.outputs.areas) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Civic-Minds/Atlas
+          ref: main
+      - uses: actions/checkout@v4
+        with:
+          path: editorial
+      - name: Put the study at its Atlas path
+        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:agency-index
+      - name: Free disk space and install osmium
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool > /dev/null
+      - name: Name the area's files
+        id: names
+        env:
+          AREA: ${{ matrix.area }}
+        run: |
+          cd $STUDY
+          node --input-type=module -e "
+            const { PRUID, stateFips, tigerBlocksUrl } = await import('./src/population.mjs');
+            const a = process.env.AREA, slug = a.toLowerCase().replace(/ /g, '-');
+            const ca = PRUID[a] != null;
+            const osm = ca ? 'https://download.geofabrik.de/north-america/canada/' + slug + '/' + slug + '-latest.osm.pbf' : 'https://download.geofabrik.de/north-america/us/' + slug + '-latest.osm.pbf';
+            const pop = ca ? '' : tigerBlocksUrl(stateFips(a));
+            (await import('node:fs')).appendFileSync(process.env.GITHUB_OUTPUT, ['slug=' + slug, 'country=' + (ca ? 'ca' : 'us'), 'osm=' + osm, 'pop=' + pop, 'month=' + new Date().toISOString().slice(0, 7)].join('\n') + '\n');
+          "
+      - name: Cache the area's inputs (OSM per month; census files never change)
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STUDY }}/data/grid
+          key: grid-${{ steps.names.outputs.slug }}-${{ steps.names.outputs.month }}
+      - name: Get the inputs
+        env:
+          COUNTRY: ${{ steps.names.outputs.country }}
+          OSM_URL: ${{ steps.names.outputs.osm }}
+          POP_URL: ${{ steps.names.outputs.pop }}
+          SLUG: ${{ steps.names.outputs.slug }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ARCHIVE_BUCKET_NAME: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          set -euo pipefail
+          d=$STUDY/data/grid; mkdir -p "$d"
+          ua="Atlas coverage study (github.com/Civic-Minds/Atlas)"
+          [ -s "$d/$SLUG.osm.pbf" ] || curl -fsSL --retry 3 --retry-delay 20 -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL"
+          if [ "$COUNTRY" = us ]; then
+            [ -s "$d/blocks.zip" ] || curl -fsSL --retry 3 --retry-delay 20 -A "$ua" -o "$d/blocks.zip" "$POP_URL"
+          else
+            f=2021_92-150-X_eng.zip
+            [ -s "$d/$f" ] || curl -fsSL --retry 2 -A "$ua" -o "$d/$f" "https://www12.statcan.gc.ca/census-recensement/2021/geo/aip-pia/geosuite/files-fichiers/$f" \
+              || aws s3 cp --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "s3://$R2_ARCHIVE_BUCKET_NAME/research/coverage-inputs/$f" "$d/$f"
+            ln -sf "$f" "$d/blocks.zip"
+          fi
+          ls -la "$d"
+      - name: Run the area
+        env:
+          AREA: ${{ matrix.area }}
+          SLUG: ${{ steps.names.outputs.slug }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_RO_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+          R2_RO_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+        run: |
+          cd $STUDY
+          node src/run-grid-area.mjs --area "$AREA" --index ../../../public/data/index.json \
+            --population data/grid/blocks.zip --pbf "data/grid/$SLUG.osm.pbf" --out "output/grid/areas/$SLUG"
+          rm -f output/grid/areas/$SLUG/*.osm.pbf output/grid/areas/$SLUG/*.geojsonseq
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: grid-${{ steps.names.outputs.slug }}
+          path: ${{ env.STUDY }}/output/grid/areas
+          retention-days: 30
+          if-no-files-found: warn
+
+  summarize:
+    needs: [plan, area]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Civic-Minds/Atlas
+          ref: main
+      - uses: actions/checkout@v4
+        with:
+          path: editorial
+      - name: Put the study at its Atlas path
+        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: grid-*
+          path: reports
+      - name: Merge by state/province and country
+        run: |
+          set -euo pipefail
+          node $STUDY/src/merge-grid.mjs --out merged --agencies reports/grid-agencies/agencies.json $(find reports -name grid.json | sort)
+          cp reports/grid-agencies/not-counted.md merged/
+          cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: grid-summary
+          path: merged
+          retention-days: 30

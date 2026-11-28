@@ -29,7 +29,7 @@ await writeFile(resolve(out, 'grid-countries.csv'), gridCsv(countries, distances
 const agencies = agenciesPath ? JSON.parse(await readFile(agenciesPath, 'utf8')) : null;
 const pct = (n, d) => (d ? (n / d * 100).toFixed(1) : '0.0');
 const def = grids[0]?.provenance.definition;
-const md = ['# Coverage grid (CIV-3110)', '', `People within ${distances.join(', ')} m walking distance of a stop with service at each tier or better. "At least": only agencies Atlas shows publicly are counted${agencies ? ` (${agencies.counted.length}); ${agencies.notCounted.length} are not counted and listed in not-counted.md` : ''}.`, ''];
+const md = ['# Coverage grid (CIV-3110)', '', `People within ${distances.join(', ')} m walking distance of a stop with service at each tier or better. "At least": only agencies Atlas shows publicly are counted${agencies ? ` (${agencies.counted.length}); ${agencies.notCounted.length} in Atlas but not shown publicly and ${agencies.notInAtlas?.length ?? 0} not in Atlas at all are not counted, listed in not-counted.md` : ''}.`, ''];
 if (def) md.push(`Tiers ${def.tiers.join(', ')} min; periods ${def.periods.join(', ')}; days ${def.days.join(', ')}. Rule: ${def.rule}. ${def.combine}.`, '');
 md.push('| Country | People | Day | Period | Tier | ' + distances.map(m => `Within ${m} m`).join(' | ') + ' |', '|---|---:|---|---|---:|' + distances.map(() => '---:').join('|') + '|');
 for (const [name, c] of Object.entries(countries)) for (const r of c.rows.filter(r => r.day === 'Weekday' && r.period === 'midday')) {

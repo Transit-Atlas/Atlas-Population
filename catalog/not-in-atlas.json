@@ -1,0 +1,17 @@
+{
+  "source": "CIV-2237 (the 2026-11-24 search for missing agencies) and its 2026-11-27 tidy-up. Most of that search's agencies are now in Atlas, hidden until checked, so the agency index lists them as not counted. These are the ones still not in Atlas at all, checked against the agency index on 2026-11-28.",
+  "checkedOn": "2026-11-28",
+  "agencies": [
+    { "name": "St. Cloud Metro Bus", "region": "Minnesota", "country": "United States", "reason": "waiting on a licence check (CIV-2958)" },
+    { "name": "Ozark Regional Transit", "region": "Arkansas", "country": "United States", "reason": "feed licence is restricted" },
+    { "name": "AppalCART", "region": "North Carolina", "country": "United States", "reason": "no working feed link found" },
+    { "name": "Lowell Regional Transit Authority", "region": "Massachusetts", "country": "United States", "reason": "feed out of date" },
+    { "name": "GATRA", "region": "Massachusetts", "country": "United States", "reason": "feed out of date" },
+    { "name": "Tahoe Transportation District", "region": "Nevada", "country": "United States", "reason": "feed out of date" },
+    { "name": "Tyler Transit", "region": "Texas", "country": "United States", "reason": "feed empty or unreachable" },
+    { "name": "GoCOMO (Columbia, MO)", "region": "Missouri", "country": "United States", "reason": "feed empty or unreachable" },
+    { "name": "Mountain Express (Pagosa Springs)", "region": "Colorado", "country": "United States", "reason": "on-demand only, no fixed stops" },
+    { "name": "Outback Express", "region": "Colorado", "country": "United States", "reason": "on-demand only, no fixed stops" },
+    { "name": "Mountain Empire Transit", "region": "Virginia", "country": "United States", "reason": "on-demand only, no fixed stops" }
+  ]
+}

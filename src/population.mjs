@@ -3,12 +3,11 @@
 // - United States: 2020 Census blocks, TIGER/Line TABBLOCK20 (POP20, INTPTLAT20/INTPTLON20), one zip per state, public domain.
 // - Canada: 2021 Census dissemination blocks from the GeoSuite 2021 data package (92-150-X, DB.csv: DBpop_2021, DBrplat,
 //   DBrplong), Open Government Licence - Canada (attribution). GeoSuite's DB.csv has block population but no point
-//   (smoke run 46196913525), so each block's inside point comes from StatCan's 2021 dissemination block boundary file
-//   (ldb_000b21a_e, cartographic, Shapefile) when given. Without it, dissemination areas (DA.csv, one point each).
+//   (smoke run 46196913525), so each block's representative point comes from StatCan's 2021 block layer (digital
+//   boundary file, ArcGIS REST: DBRPLAMX/DBRPLAMY). If that layer can't be read, dissemination areas (DA.csv).
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { US_STATE_FIPS } from './bundles.mjs';
-import { populationAreas } from './coverage.mjs';
 
 const exec = promisify(execFile);
 
@@ -67,20 +66,52 @@ export function geosuiteColumns(head, level) {
   return { id: find(new RegExp(`^${level}uid$`, 'i')), pop: find(new RegExp(`^${level}_?pop_?(20)?21$`, 'i')), lat: find(new RegExp(`^${level}_?rplat$`, 'i')), lon: find(new RegExp(`^${level}_?rplong$`, 'i')), pr: find(/^PRuid$/i) };
 }
 
-/** StatCan's 2021 dissemination block boundary file (cartographic, Shapefile, English). */
-export const DB_BOUNDARY_URL = 'https://www12.statcan.gc.ca/census-recensement/2021/geo/sip-pis/boundary-limites/files-fichiers/ldb_000b21a_e.zip';
+/** StatCan's 2021 dissemination block layer (digital boundary file, ArcGIS REST): each block's representative point. */
+export const DB_POINTS_URL = 'https://geo.statcan.gc.ca/geo_wa/rest/services/2021/Digital_boundary_files/MapServer/13/query';
 
-/** Each block's inside point (lon, lat) by DBUID, for one province, from the boundary zip (needs GDAL's ogr2ogr). */
-export async function dbInsidePoints(boundaryZip, code, ogr2ogr = 'ogr2ogr') {
-  const { stdout } = await exec(ogr2ogr, ['-f', 'GeoJSONSeq', '-t_srs', 'EPSG:4326', '-where', `PRUID='${code}'`, '-select', 'DBUID', '/vsistdout/', `/vsizip/${boundaryZip}`], { maxBuffer: 4 * 1024 ** 3 });
-  const features = stdout.split('\n').flatMap(line => { const t = line.replace(/^\x1e/, '').trim(); if (!t) return []; try { return [JSON.parse(t)]; } catch { return []; } })
-    .map(f => ({ ...f, properties: { id: String(f.properties.DBUID), population: 0 } }));
-  // populationAreas gives each polygon's centroid, or a point inside it when the centroid falls outside.
-  return new Map(populationAreas({ type: 'FeatureCollection', features }, 'population').map(a => [a.id, a.point]));
+/**
+ * EPSG:3347 (NAD83 / Statistics Canada Lambert: conformal conic, parallels 49 and 77, origin 63.390675 N 91.866667 W,
+ * false easting 6,200,000, northing 3,000,000, GRS80) to [lon, lat]. Snyder's inverse, iterated for latitude.
+ */
+export function statcanLambertToLonLat(x, y) {
+  const a = 6378137, f = 1 / 298.257222101, e = Math.sqrt(2 * f - f * f), rad = Math.PI / 180;
+  const m = p => Math.cos(p) / Math.sqrt(1 - e * e * Math.sin(p) ** 2);
+  const t = p => Math.tan(Math.PI / 4 - p / 2) / ((1 - e * Math.sin(p)) / (1 + e * Math.sin(p))) ** (e / 2);
+  const p1 = 49 * rad, p2 = 77 * rad, p0 = 63.390675 * rad, l0 = -91.86666666666666 * rad;
+  const n = (Math.log(m(p1)) - Math.log(m(p2))) / (Math.log(t(p1)) - Math.log(t(p2)));
+  const F = m(p1) / (n * t(p1) ** n), r0 = a * F * t(p0) ** n;
+  const dx = x - 6200000, dy = r0 - (y - 3000000);
+  const r = Math.sign(n) * Math.hypot(dx, dy), theta = Math.atan2(dx, dy);
+  const tt = (r / (a * F)) ** (1 / n);
+  let lat = Math.PI / 2 - 2 * Math.atan(tt);
+  for (let i = 0; i < 10; i++) lat = Math.PI / 2 - 2 * Math.atan(tt * ((1 - e * Math.sin(lat)) / (1 + e * Math.sin(lat))) ** (e / 2));
+  return [(theta / n + l0) / rad, lat / rad];
+}
+
+/** Each block's representative point [lon, lat] by DBUID, for one province, paged from StatCan's block layer. */
+export async function dbRepresentativePoints(code, { fetchImpl = fetch, page = 5000 } = {}) {
+  const points = new Map();
+  for (let offset = 0; ; offset += page) {
+    const url = new URL(DB_POINTS_URL);
+    for (const [k, v] of Object.entries({ where: `PRUID='${code}'`, outFields: 'DBUID,DBRPLAMX,DBRPLAMY', returnGeometry: 'false', orderByFields: 'DBUID', resultOffset: String(offset), resultRecordCount: String(page), f: 'json' })) url.searchParams.set(k, v);
+    let body;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await fetchImpl(url, { headers: { 'User-Agent': 'Atlas coverage study (github.com/Civic-Minds/Atlas)' } });
+        if (!res.ok) throw new Error(`${res.status} ${url}`);
+        body = await res.json(); if (body.error) throw new Error(JSON.stringify(body.error)); break;
+      } catch (error) { if (attempt >= 4) throw error; await new Promise(done => setTimeout(done, 5000 * 2 ** attempt)); }
+    }
+    for (const { attributes: at } of body.features ?? []) {
+      if (Number.isFinite(at.DBRPLAMX) && Number.isFinite(at.DBRPLAMY)) points.set(String(at.DBUID), statcanLambertToLonLat(at.DBRPLAMX, at.DBRPLAMY));
+    }
+    if (!body.exceededTransferLimit && (body.features ?? []).length < page) break;
+  }
+  return points;
 }
 
 /** One province's 2021 dissemination blocks with people in them (else areas), from the GeoSuite package zip. */
-export async function caBlockPoints(zipPath, province, { boundaryZip, ogr2ogr } = {}) {
+export async function caBlockPoints(zipPath, province, { blockPoints = dbRepresentativePoints } = {}) {
   const code = PRUID[province];
   if (!code) throw new Error(`No StatCan code for ${province}`);
   const read = async member => (await exec('unzip', ['-p', zipPath, member], { encoding: 'latin1', maxBuffer: 2 * 1024 ** 3 })).stdout;
@@ -90,23 +121,26 @@ export async function caBlockPoints(zipPath, province, { boundaryZip, ogr2ogr } 
   };
   const inProvince = (v, col) => (col.pr >= 0 ? v[col.pr] === code : String(v[col.id]).startsWith(code));
   const db = parse(await read('*/DB.csv').catch(() => ''), 'DB');
-  if (boundaryZip && db.col.id >= 0 && db.col.pop >= 0) {
-    const inside = await dbInsidePoints(boundaryZip, code, ogr2ogr);
-    let missing = 0;
-    const points = db.lines.flatMap(line => {
-      const v = csvFields(line); const population = Number(v[db.col.pop]);
-      if (!inProvince(v, db.col) || !(population > 0)) return [];
-      const point = inside.get(String(v[db.col.id]));
-      if (!point) { missing++; return []; }
-      return [{ id: v[db.col.id], population, point, area: province }];
-    });
-    // Every populated block must have a shape; otherwise the province total would quietly shrink.
-    if (missing) throw new Error(`${missing} populated ${province} blocks have no shape in the boundary file`);
-    if (points.length) return { level: 'dissemination block', points };
+  if (blockPoints && db.col.id >= 0 && db.col.pop >= 0) {
+    let inside = null;
+    try { inside = await blockPoints(code); } catch (error) { console.error(`StatCan block points unavailable (${error.message}); using dissemination areas`); }
+    if (inside?.size) {
+      let missing = 0;
+      const points = db.lines.flatMap(line => {
+        const v = csvFields(line); const population = Number(v[db.col.pop]);
+        if (!inProvince(v, db.col) || !(population > 0)) return [];
+        const point = inside.get(String(v[db.col.id]));
+        if (!point) { missing++; return []; }
+        return [{ id: v[db.col.id], population, point, area: province }];
+      });
+      // Every populated block must have a point; otherwise the province total would quietly shrink.
+      if (missing) throw new Error(`${missing} populated ${province} blocks have no point in StatCan's block layer`);
+      if (points.length) return { level: 'dissemination block', points };
+    }
   }
   let level = 'DB', table = db;
   if ([table.col.id, table.col.pop, table.col.lat, table.col.lon].some(i => i < 0)) {
-    console.error(`GeoSuite DB.csv has no usable id/population/point columns${boundaryZip ? '' : ' and no block boundary file was given'} (header: ${table.head.join(', ') || 'none'}); using DA.csv`);
+    console.error(`GeoSuite DB.csv has no usable id/population/point columns (header: ${table.head.join(', ') || 'none'}); using DA.csv`);
     level = 'DA'; table = parse(await read('*/DA.csv'), 'DA');
   }
   const { lines, head, col } = table;

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boundedDistances, countedAndNot, gridCsv, gridForArea, slotOf, stopBestTiers } from '../src/grid.mjs';
-import { csvFields, geosuiteColumns, readDbf as readDbfForTest } from '../src/population.mjs';
+import { csvFields, dbRepresentativePoints, geosuiteColumns, readDbf as readDbfForTest, statcanLambertToLonLat } from '../src/population.mjs';
 
 const r = { tiers: [10, 15, 30], periods: ['amPeak', 'midday'], days: ['Weekday', 'Sunday'] };
 
@@ -86,4 +86,24 @@ test('reads GeoSuite columns whatever their spelling, and quoted CSV fields', ()
   assert.deepEqual(csvFields('"1001","St. John\'s, NL",12'), ['1001', "St. John's, NL", '12']);
   assert.deepEqual(geosuiteColumns(['DBuid', 'DBpop2021', 'DBrplat', 'DBrplong', 'PRuid'], 'DB'), { id: 0, pop: 1, lat: 2, lon: 3, pr: 4 });
   assert.deepEqual(geosuiteColumns(['DAuid', 'DApop_2021', 'DArplat', 'DArplong'], 'DA'), { id: 0, pop: 1, lat: 2, lon: 3, pr: -1 });
+});
+
+test('StatCan Lambert points convert to longitude and latitude as GDAL does', () => {
+  // gdaltransform -s_srs EPSG:3347 -t_srs EPSG:4326: Charlottetown area and west Toronto.
+  for (const [[x, y], [lon, lat]] of [[[8406606.2857, 1621394.5714], [-62.6533188710236, 46.1082065552573]], [[7215000, 924000], [-79.5107672260108, 43.6294299058775]]]) {
+    const [a, b] = statcanLambertToLonLat(x, y);
+    assert.ok(Math.abs(a - lon) < 1e-5 && Math.abs(b - lat) < 1e-5, `${a},${b} vs ${lon},${lat}`);
+  }
+});
+
+test('block points page through StatCan\'s layer until the last page', async () => {
+  const pages = [
+    { features: [{ attributes: { DBUID: '1', DBRPLAMX: 7215000, DBRPLAMY: 924000 } }, { attributes: { DBUID: '2', DBRPLAMX: 7215000, DBRPLAMY: 924000 } }], exceededTransferLimit: true },
+    { features: [{ attributes: { DBUID: '3', DBRPLAMX: 7215000, DBRPLAMY: 924000 } }] },
+  ];
+  const seen = [];
+  const fetchImpl = async url => { seen.push(url.searchParams.get('resultOffset')); return { ok: true, json: async () => pages[seen.length - 1] }; };
+  const points = await dbRepresentativePoints('35', { fetchImpl, page: 2 });
+  assert.deepEqual([...points.keys()], ['1', '2', '3']);
+  assert.deepEqual(seen, ['0', '2']);
 });

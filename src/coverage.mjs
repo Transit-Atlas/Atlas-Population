@@ -418,7 +418,7 @@ export function graph(network, bounds) {
   return { nodes, cells, edges };
 }
 
-function nearest(g, point) {
+export function nearest(g, point) {
   let best = null; const cx = Math.floor(point[0] / 0.01); const cy = Math.floor(point[1] / 0.01);
   for (let radius = 0; radius <= 100; radius++) {
     for (let x = cx - radius; x <= cx + radius; x++) for (let y = cy - radius; y <= cy + radius; y++) {

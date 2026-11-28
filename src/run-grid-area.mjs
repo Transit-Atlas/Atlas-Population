@@ -1,7 +1,7 @@
 // One state or province of the US + Canada grid (CIV-3110). Read-only against Atlas (published files, read-only R2 keys
 // when given). Usage:
 //   node src/run-grid-area.mjs --area "District of Columbia" --index ../../../public/data/index.json \
-//     --population <TABBLOCK20 zip | GeoSuite 92-150-X zip> --pbf <state or province .osm.pbf> --out output/grid/dc
+//     --population <TABBLOCK20 zip | GeoSuite 92-150-X zip> [--block-boundary <ldb_000b21a_e.zip, Canada>] --pbf <state or province .osm.pbf> --out output/grid/dc
 // Writes grid.json (the full table and its provenance) and grid.csv (one row per area × day × period × tier).
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
@@ -13,7 +13,7 @@ import { PRUID, caBlockPoints, stateFips, usBlockPoints } from './population.mjs
 
 const run = promisify(execFile);
 const arg = name => { const i = process.argv.indexOf(`--${name}`); return i === -1 ? undefined : process.argv[i + 1]; };
-const area = arg('area'), indexPath = arg('index'), populationZip = arg('population'), pbf = arg('pbf');
+const area = arg('area'), indexPath = arg('index'), populationZip = arg('population'), pbf = arg('pbf'), blockBoundary = arg('block-boundary');
 const out = resolve(arg('out') ?? `output/grid/${String(area).toLowerCase().replace(/\W+/g, '-')}`);
 const osmium = arg('osmium') ?? 'osmium';
 const baseUrl = arg('base-url') ?? DEFAULT_ATLAS_BASE_URL;
@@ -26,7 +26,7 @@ const [r, code] = [await loadAtlasRules(), await loadMapCode()];
 const index = JSON.parse(await readFile(indexPath, 'utf8'));
 
 // People: every block in the area, covered or not, so totals are the whole state or province.
-const population = country === 'Canada' ? await caBlockPoints(populationZip, area) : { level: 'block (2020)', points: await usBlockPoints(populationZip, area) };
+const population = country === 'Canada' ? await caBlockPoints(populationZip, area, { boundaryZip: blockBoundary ? resolve(blockBoundary) : undefined }) : { level: 'block (2020)', points: await usBlockPoints(populationZip, area) };
 const pts = population.points;
 const box = pts.reduce((b, p) => [Math.min(b[0], p.point[0]), Math.min(b[1], p.point[1]), Math.max(b[2], p.point[0]), Math.max(b[3], p.point[1])], [Infinity, Infinity, -Infinity, -Infinity]);
 const pad = 0.02; // about 2 km: stops just over the line serve people in the area
@@ -74,7 +74,7 @@ const result = gridForArea({ points: pts, stops, g, nearest, r });
 const provenance = {
   generatedAt: new Date().toISOString(), area, country,
   definition: { distancesMetres: DISTANCES_M, tiers: r.tiers, periods: r.periods, days: r.days, rule: 'map filter, read on the trunk where only the trunk passes (map-filter-trunk)', combine: 'each tier counts that tier or better; routes at a stop are not added up', distance: 'walking on OSM streets and paths from the block\'s inside point to the stop' },
-  population: { level: population.level, source: country === 'Canada' ? 'Statistics Canada 2021 Census, GeoSuite 92-150-X (Open Government Licence - Canada)' : 'US Census 2020, TIGER/Line TABBLOCK20 (public domain)', points: pts.length, total: pts.reduce((s, p) => s + p.population, 0) },
+  population: { level: population.level, source: country === 'Canada' ? `Statistics Canada 2021 Census, GeoSuite 92-150-X${population.level === 'dissemination block' ? ' and the 2021 dissemination block boundary file' : ''} (Open Government Licence - Canada)` : 'US Census 2020, TIGER/Line TABBLOCK20 (public domain)', points: pts.length, total: pts.reduce((s, p) => s + p.population, 0) },
   atlas: { baseUrl, agencies: perAgency },
   network: { source: pbf ? pbf.split('/').pop() : null, clipBox: clip, nodes: g.nodes.length, edges: g.edges },
   diagnostics: result.diagnostics,

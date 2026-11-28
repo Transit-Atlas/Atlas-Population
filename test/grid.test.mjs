@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { boundedDistances, countedAndNot, gridCsv, gridForArea, slotOf, stopBestTiers } from '../src/grid.mjs';
-import { readDbf as readDbfForTest } from '../src/population.mjs';
+import { csvFields, geosuiteColumns, readDbf as readDbfForTest } from '../src/population.mjs';
 
 const r = { tiers: [10, 15, 30], periods: ['amPeak', 'midday'], days: ['Weekday', 'Sunday'] };
 
@@ -80,4 +80,10 @@ test('reads a dBASE table', () => {
   buf[32 + fields.length * 32] = 0x0d;
   buf.write(' ' + '  12' + 'abc', headerLen, 'latin1');
   assert.deepEqual(readDbfForTest(buf), [{ POP20: '12', GEOID20: 'abc' }]);
+});
+
+test('reads GeoSuite columns whatever their spelling, and quoted CSV fields', () => {
+  assert.deepEqual(csvFields('"1001","St. John\'s, NL",12'), ['1001', "St. John's, NL", '12']);
+  assert.deepEqual(geosuiteColumns(['DBuid', 'DBpop2021', 'DBrplat', 'DBrplong', 'PRuid'], 'DB'), { id: 0, pop: 1, lat: 2, lon: 3, pr: 4 });
+  assert.deepEqual(geosuiteColumns(['DAuid', 'DApop_2021', 'DArplat', 'DArplong'], 'DA'), { id: 0, pop: 1, lat: 2, lon: 3, pr: -1 });
 });

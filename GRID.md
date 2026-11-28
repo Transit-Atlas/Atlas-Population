@@ -24,7 +24,7 @@ How many people live within 200, 400 and 600 m walking distance of a stop with s
    - **Search:** one bounded search, to 600 m, per day × period × tier, from the stops at that tier or better.
    - **Shortcut:** people more than 600 m from every stop in a straight line are skipped. Walking is never shorter than a straight line.
 5. **Border stops:** a state also counts stops of agencies whose area reaches it. For example, Maryland and Virginia agencies serve DC residents.
-6. **Not counted:** every US/Canada agency in Atlas's config that the public map doesn't show (`src/not-counted.mjs`), with its recorded reason. Agencies missing from Atlas altogether (about 100, CIV-2237) are not in config; that list has to come from CIV-2237.
+6. **Not counted:** every US/Canada agency in Atlas's config that the public map doesn't show (`src/not-counted.mjs`), with its recorded reason. Agencies not in Atlas at all are listed from `catalog/not-in-atlas.json` (CIV-2237's leftovers, checked 2026-11-28: 11). Most of CIV-2237's ~100 are now in Atlas hidden, so they appear on the hidden list instead.
 
 ## Sources
 - **US people:** US Census 2020 TIGER/Line TABBLOCK20 (POP20, INTPTLAT20/INTPTLON20), one zip per state, `www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/`. Public domain.

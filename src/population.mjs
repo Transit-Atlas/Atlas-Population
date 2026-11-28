@@ -48,24 +48,46 @@ export async function usBlockPoints(zipPath, area) {
   });
 }
 
+/** One CSV line into fields (quoted fields may hold commas). */
+export function csvFields(line) {
+  const out = []; let cur = '', quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) { if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') quoted = false; else cur += c; }
+    else if (c === '"') quoted = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c;
+  }
+  out.push(cur); return out;
+}
+
+/** The GeoSuite columns for one level: id, population, representative point (names vary: "DApop_2021", "DBpop2021"). */
+export function geosuiteColumns(head, level) {
+  const find = re => head.findIndex(h => re.test(h.trim()));
+  return { id: find(new RegExp(`^${level}uid$`, 'i')), pop: find(new RegExp(`^${level}_?pop_?(20)?21$`, 'i')), lat: find(new RegExp(`^${level}_?rplat$`, 'i')), lon: find(new RegExp(`^${level}_?rplong$`, 'i')), pr: find(/^PRuid$/i) };
+}
+
 /** One province's 2021 dissemination blocks (else areas) with people in them, from the GeoSuite package zip. */
 export async function caBlockPoints(zipPath, province) {
   const code = PRUID[province];
   if (!code) throw new Error(`No StatCan code for ${province}`);
-  const read = async member => (await exec('unzip', ['-p', zipPath, member], { maxBuffer: 2 * 1024 ** 3 })).stdout;
-  let level = 'DB', text = await read('*/DB.csv').catch(() => '');
-  if (!text.trim()) { level = 'DA'; text = await read('*/DA.csv'); }
-  const lines = text.trim().split(/\r?\n/);
-  const head = lines.shift().replaceAll('"', '').split(',');
-  const col = name => head.findIndex(h => h.toLowerCase() === name.toLowerCase());
-  const [id, pop, lat, lon, pr] = [`${level}uid`, `${level}pop_2021`, `${level}rplat`, `${level}rplong`, 'PRuid'].map(col);
-  return {
-    level: level === 'DB' ? 'dissemination block' : 'dissemination area',
-    points: lines.flatMap(line => {
-      const v = line.replaceAll('"', '').split(',');
-      const population = Number(v[pop]), la = Number(v[lat]), lo = Number(v[lon]);
-      const inProvince = pr >= 0 ? v[pr] === code : String(v[id]).startsWith(code);
-      return inProvince && population > 0 && Number.isFinite(la) && Number.isFinite(lo) ? [{ id: v[id], population, point: [lo, la], area: province }] : [];
-    }),
+  const read = async member => (await exec('unzip', ['-p', zipPath, member], { encoding: 'latin1', maxBuffer: 2 * 1024 ** 3 })).stdout;
+  const parse = (text, level) => {
+    const lines = text.trim().split(/\r?\n/); const head = csvFields(lines.shift() ?? '');
+    return { lines, head, col: geosuiteColumns(head, level) };
   };
+  let level = 'DB', table = parse(await read('*/DB.csv').catch(() => ''), 'DB');
+  // A block file without population or a point falls back to dissemination areas.
+  if ([table.col.id, table.col.pop, table.col.lat, table.col.lon].some(i => i < 0)) {
+    console.error(`GeoSuite DB.csv has no usable id/population/point columns (header: ${table.head.join(', ') || 'none'}); using DA.csv`);
+    level = 'DA'; table = parse(await read('*/DA.csv'), 'DA');
+  }
+  const { lines, head, col } = table;
+  if ([col.id, col.pop, col.lat, col.lon].some(i => i < 0)) throw new Error(`GeoSuite ${level}.csv columns not found; header: ${head.join(', ')}`);
+  const points = lines.flatMap(line => {
+    const v = csvFields(line);
+    const population = Number(v[col.pop]), la = Number(v[col.lat]), lo = Number(v[col.lon]);
+    const inProvince = col.pr >= 0 ? v[col.pr] === code : String(v[col.id]).startsWith(code);
+    return inProvince && population > 0 && Number.isFinite(la) && Number.isFinite(lo) ? [{ id: v[col.id], population, point: [lo, la], area: province }] : [];
+  });
+  if (!points.length) throw new Error(`No ${level} rows with people for ${province} (PRUID ${code}); header: ${head.join(', ')}; first row: ${lines[0]}`);
+  return { level: level === 'DB' ? 'dissemination block' : 'dissemination area', points };
 }

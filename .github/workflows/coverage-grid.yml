@@ -101,7 +101,7 @@ jobs:
       - name: Free disk space and install osmium
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool > /dev/null
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool gdal-bin > /dev/null
       - name: Name the area's files
         id: names
         env:
@@ -144,6 +144,10 @@ jobs:
             [ -s "$d/$f" ] || curl -fsSL --retry 2 -A "$ua" -o "$d/$f" "https://www12.statcan.gc.ca/census-recensement/2021/geo/aip-pia/geosuite/files-fichiers/$f" \
               || aws s3 cp --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "s3://$R2_ARCHIVE_BUCKET_NAME/research/coverage-inputs/$f" "$d/$f"
             ln -sf "$f" "$d/blocks.zip"
+            # Block points: GeoSuite's DB.csv has block population but no point, so the boundary file gives each block's inside point.
+            b=ldb_000b21a_e.zip
+            [ -s "$d/$b" ] || curl -fsSL --retry 2 -A "$ua" -o "$d/$b" "https://www12.statcan.gc.ca/census-recensement/2021/geo/sip-pis/boundary-limites/files-fichiers/$b" \
+              || aws s3 cp --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "s3://$R2_ARCHIVE_BUCKET_NAME/research/coverage-inputs/$b" "$d/$b"
           fi
           ls -la "$d"
       - name: Run the area
@@ -156,8 +160,9 @@ jobs:
           R2_RO_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
         run: |
           cd $STUDY
+          boundary=(); [ -s data/grid/ldb_000b21a_e.zip ] && boundary=(--block-boundary data/grid/ldb_000b21a_e.zip)
           node src/run-grid-area.mjs --area "$AREA" --index ../../../public/data/index.json \
-            --population data/grid/blocks.zip --pbf "data/grid/$SLUG.osm.pbf" --out "output/grid/areas/$SLUG"
+            --population data/grid/blocks.zip "${boundary[@]}" --pbf "data/grid/$SLUG.osm.pbf" --out "output/grid/areas/$SLUG"
           rm -f output/grid/areas/$SLUG/*.osm.pbf output/grid/areas/$SLUG/*.geojsonseq
       - uses: actions/upload-artifact@v4
         if: always()

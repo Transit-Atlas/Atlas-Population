@@ -16,7 +16,7 @@ How many people live within 200, 400 and 600 m walking distance of a stop with s
    - A route that passes only on its trunk (the frequent shared middle) counts only its trunk stops at that tier. This is the `map-filter-trunk` rule, CIV-1579.
 3. **People:**
    - United States: every 2020 Census block with people, at its inside point.
-   - Canada: every 2021 dissemination block with people (GeoSuite DB.csv population), at an inside point of the block's shape from StatCan's 2021 dissemination block boundary file (`ldb_000b21a_e`, read with GDAL). GeoSuite's DB.csv has no point of its own (smoke run 46196913525). Without the boundary file, it falls back to dissemination areas, one point each. Block points were the manager's call (2026-11-28), so Canada's 200 m ring is as fine as the US's.
+   - Canada: every 2021 dissemination block with people (GeoSuite DB.csv population), at the block's representative point from StatCan's 2021 block layer (digital boundary file, ArcGIS REST `geo.statcan.gc.ca/.../Digital_boundary_files/MapServer/13`: DBRPLAMX/DBRPLAMY, converted from StatCan Lambert). GeoSuite's DB.csv has no point of its own (smoke run 46196913525), and the boundary file's download refused the runner (run 46199246430). If the layer can't be read, it falls back to dissemination areas, one point each. Block points were the manager's call (2026-11-28), so Canada's 200 m ring is as fine as the US's.
    - Each state's or province's total is all of its people, covered or not.
 4. **Walking:**
    - **Network:** OSM ways tagged `highway`, minus motorways and their ramps, ways under construction and `foot=no`, clipped to the stops' reach.
@@ -28,7 +28,7 @@ How many people live within 200, 400 and 600 m walking distance of a stop with s
 
 ## Sources
 - **US people:** US Census 2020 TIGER/Line TABBLOCK20 (POP20, INTPTLAT20/INTPTLON20), one zip per state, `www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/`. Public domain.
-- **Canadian people:** Statistics Canada 2021 Census: GeoSuite data package 92-150-X (block population) and the 2021 dissemination block boundary file, cartographic (block shapes). Open Government Licence - Canada; credit Statistics Canada.
+- **Canadian people:** Statistics Canada 2021 Census: GeoSuite data package 92-150-X (block population) and the 2021 dissemination block digital boundary file's representative points (ArcGIS REST). Open Government Licence - Canada; credit Statistics Canada.
 - **Walking network:** OpenStreetMap via Geofabrik state/province extracts, November 2026. ODbL; credit OpenStreetMap contributors.
 - **Service:** Atlas's published route and stop files (`atlas/<slug>.json`, `<slug>-stops-meta.json`), read-only.
 

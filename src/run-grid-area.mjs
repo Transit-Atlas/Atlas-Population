@@ -71,13 +71,27 @@ if (stops.length) {
 }
 // Read line by line: a big state's network is over 512 MB of text, more than one string can hold (CIV-3110 full run,
 // "RangeError: Invalid string length"). The graph reads only LineString geometry, so that is all that is kept.
+// Only ways near a stop are kept: the rest of a big state's network ran the runner out of memory (rerun 46251451632).
+// A block within 600 m walking of a stop is within 600 m of it in a straight line, and so is its nearest street point,
+// so everything within 1.2 km of a stop is enough; a way is kept when any of its points lies within four 0.01° cells
+// (at least 1.4 km even at 70° N, where a cell is 380 m wide) of a stop's cell. Snapping still adds the block's own distance, so far blocks stay uncovered.
+const CELL = 0.01, REACH = 4;
+const nearStop = new Set();
+for (const s of stops) {
+  const cx = Math.floor(s.lon / CELL), cy = Math.floor(s.lat / CELL);
+  for (let x = cx - REACH; x <= cx + REACH; x++) for (let y = cy - REACH; y <= cy + REACH; y++) nearStop.add(`${x},${y}`);
+}
 const features = [];
+let waysRead = 0;
 if (stops.length) {
   for await (const line of createInterface({ input: createReadStream(seq), crlfDelay: Infinity })) {
     const t = line.replace(/^\x1e/, '').trim(); if (!t) continue;
     let f; try { f = JSON.parse(t); } catch { continue; }
-    if (f?.geometry?.type === 'LineString') features.push({ type: 'Feature', geometry: f.geometry });
+    if (f?.geometry?.type !== 'LineString') continue;
+    waysRead++;
+    if (f.geometry.coordinates.some(([lon, lat]) => nearStop.has(`${Math.floor(lon / CELL)},${Math.floor(lat / CELL)}`))) features.push({ type: 'Feature', geometry: f.geometry });
   }
+  console.log(`walk network: kept ${features.length} of ${waysRead} ways (near a stop)`);
 }
 const g = graph({ type: 'FeatureCollection', features });
 

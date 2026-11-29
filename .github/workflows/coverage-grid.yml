@@ -136,9 +136,10 @@ jobs:
           set -euo pipefail
           d=$STUDY/data/grid; mkdir -p "$d"
           ua="Atlas coverage study (github.com/Civic-Minds/Atlas)"
-          [ -s "$d/$SLUG.osm.pbf" ] || curl -fsSL --retry 3 --retry-delay 20 -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL"
+          # --retry-all-errors: a refused connection (curl 7, Geofabrik in the CIV-3110 full run) is otherwise not retried.
+          [ -s "$d/$SLUG.osm.pbf" ] || curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL"
           if [ "$COUNTRY" = us ]; then
-            [ -s "$d/blocks.zip" ] || curl -fsSL --retry 3 --retry-delay 20 -A "$ua" -o "$d/blocks.zip" "$POP_URL"
+            [ -s "$d/blocks.zip" ] || curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/blocks.zip" "$POP_URL"
           else
             f=2021_92-150-X_eng.zip
             [ -s "$d/$f" ] || curl -fsSL --retry 2 -A "$ua" -o "$d/$f" "https://www12.statcan.gc.ca/census-recensement/2021/geo/aip-pia/geosuite/files-fichiers/$f" \

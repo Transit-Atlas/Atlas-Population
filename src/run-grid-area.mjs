@@ -4,6 +4,8 @@
 //     --population <TABBLOCK20 zip | GeoSuite 92-150-X zip> --pbf <state or province .osm.pbf> --out output/grid/dc
 // Writes grid.json (the full table and its provenance) and grid.csv (one row per area × day × period × tier).
 import { execFile } from 'node:child_process';
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -67,7 +69,16 @@ if (stops.length) {
   await run(osmium, ['extract', '-b', clip, walk, '-o', clipped, '--overwrite']);
   await run(osmium, ['export', clipped, '-f', 'geojsonseq', '-o', seq, '--overwrite']);
 }
-const features = stops.length ? (await readFile(seq, 'utf8')).split('\n').flatMap(line => { const t = line.replace(/^\x1e/, '').trim(); if (!t) return []; try { return [JSON.parse(t)]; } catch { return []; } }) : [];
+// Read line by line: a big state's network is over 512 MB of text, more than one string can hold (CIV-3110 full run,
+// "RangeError: Invalid string length"). The graph reads only LineString geometry, so that is all that is kept.
+const features = [];
+if (stops.length) {
+  for await (const line of createInterface({ input: createReadStream(seq), crlfDelay: Infinity })) {
+    const t = line.replace(/^\x1e/, '').trim(); if (!t) continue;
+    let f; try { f = JSON.parse(t); } catch { continue; }
+    if (f?.geometry?.type === 'LineString') features.push({ type: 'Feature', geometry: f.geometry });
+  }
+}
 const g = graph({ type: 'FeatureCollection', features });
 
 const result = gridForArea({ points: pts, stops, g, nearest, r });

@@ -2,9 +2,12 @@
 # Population coverage study (CIV-1182): how many people live within a 10-minute walk of frequent service, in
 # Canada and the US. Runs the scripts in docs/research/canada-transit-coverage-2026-09/src, one job per Canadian
 # province and per US state bundle, against Atlas's current published data (read-only).
-# Never writes to R2: the only secrets it can use are the read-only keys, for the StatCan fallback files and for
-# reading Atlas's published files straight from the bucket (the public domain's bot checks refused runners, #1367).
-# Reports come back as workflow artifacts. Plan and costs: docs/research/canada-transit-coverage-2026-09/CLOUD-RUN.md
+# Reads with the read-only keys (the StatCan fallback files, and Atlas's published files straight from the bucket: the
+# public domain's bot checks refused runners, #1367). Writes to R2 only when upload_to_r2 is ticked: then the reports go
+# to the private archive bucket (research/ prefix). Reports also come back as workflow artifacts.
+# Plan and costs: docs/research/canada-transit-coverage-2026-09/CLOUD-RUN.md
+# Actions storage (CIV-3528): scratch artifacts keep 1 day, the summary 3; with upload_to_r2 the results go to the
+# private archive bucket (research/ prefix) and the scratch artifacts are deleted at the end of the run.
 name: Coverage study
 
 on:
@@ -29,9 +32,13 @@ on:
         required: false
         default: ''
       reuse_run:
-        description: 'Optional: an earlier run id whose province and bundle reports fill in everything this run does not redo (use with provinces/bundles to rerun only the failed ones). Its rule must match.'
+        description: 'Optional: an earlier run id, from the last day (reports keep 1 day), whose province and bundle reports fill in everything this run does not redo (use with provinces/bundles to rerun only the failed ones). Its rule must match.'
         required: false
         default: ''
+      upload_to_r2:
+        description: 'Copy the results to the private archive bucket (research/ prefix) and delete the run''s scratch artifacts. Needs the R2_RESEARCH_* write key.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -117,7 +124,7 @@ jobs:
         with:
           name: plan
           path: plan/us-service-bundles.json
-          retention-days: 14
+          retention-days: 1
 
   canada-inputs:
     needs: plan
@@ -182,7 +189,7 @@ jobs:
           path: |
             ${{ env.STUDY }}/data/derived/population-areas.geojson
             ${{ env.STUDY }}/data/derived/cma-2021.geojson
-          retention-days: 14
+          retention-days: 1
 
   canada:
     needs: [plan, canada-inputs]
@@ -273,7 +280,7 @@ jobs:
         with:
           name: report-ca-${{ steps.osm.outputs.slug }}
           path: ${{ env.STUDY }}/output/ca
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: warn
 
   us:
@@ -345,7 +352,7 @@ jobs:
         with:
           name: report-us-${{ matrix.bundle }}
           path: ${{ env.STUDY }}/output/us
-          retention-days: 14
+          retention-days: 1
           if-no-files-found: warn
 
   summarize:
@@ -353,6 +360,9 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     steps:
       # CIV-3184: the study lives in Atlas-Editorial; Atlas (public) is checked out as the working root, so the study
       # code, npm ci and public/data run as they did in Atlas, and the study folder is copied in at its old path.
@@ -406,4 +416,16 @@ jobs:
         with:
           name: coverage-summary
           path: merged
-          retention-days: 30
+          retention-days: 3
+      - name: Copy the results to the archive bucket and delete scratch artifacts (CIV-3528)
+        if: inputs.upload_to_r2
+        uses: ./editorial/.github/actions/archive-results
+        with:
+          study: coverage-study
+          paths: reports merged
+          keep: coverage-summary
+          account-id: ${{ secrets.R2_ACCOUNT_ID }}
+          bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
+          github-token: ${{ github.token }}

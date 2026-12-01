@@ -3,6 +3,8 @@
 # so country totals are whole countries. Read-only against Atlas: the only secrets are the read-only R2 keys (Atlas's
 # published files, and the StatCan fallback copy). Runs only when started by hand, after the hidden-agency check
 # (CIV-3238) has made the checked agencies public. Method and sources: research/canada-transit-coverage-2026-09/GRID.md
+# Actions storage (CIV-3528): scratch artifacts keep 1 day, the summary 3; with upload_to_r2 the results go to the
+# private archive bucket (research/ prefix) and the scratch artifacts are deleted at the end of the run.
 name: Coverage grid
 
 on:
@@ -17,6 +19,10 @@ on:
         description: 'Optional, full mode: comma-separated areas to run instead of all (e.g. "Ontario,Texas").'
         required: false
         default: ''
+      upload_to_r2:
+        description: 'Copy the results to the private archive bucket (research/ prefix) and delete the run''s scratch artifacts. Needs the R2_RESEARCH_* write key.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -56,7 +62,7 @@ jobs:
         with:
           name: grid-agencies
           path: ${{ env.STUDY }}/output/grid/agencies
-          retention-days: 30
+          retention-days: 1
       - name: Build the job matrix
         id: matrix
         env:
@@ -165,7 +171,7 @@ jobs:
         with:
           name: grid-${{ steps.names.outputs.slug }}
           path: ${{ env.STUDY }}/output/grid/areas
-          retention-days: 30
+          retention-days: 1
           if-no-files-found: warn
 
   summarize:
@@ -173,6 +179,9 @@ jobs:
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -200,4 +209,16 @@ jobs:
         with:
           name: grid-summary
           path: merged
-          retention-days: 30
+          retention-days: 3
+      - name: Copy the results to the archive bucket and delete scratch artifacts (CIV-3528)
+        if: inputs.upload_to_r2
+        uses: ./editorial/.github/actions/archive-results
+        with:
+          study: coverage-grid
+          paths: reports merged
+          keep: grid-summary
+          account-id: ${{ secrets.R2_ACCOUNT_ID }}
+          bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
+          github-token: ${{ github.token }}

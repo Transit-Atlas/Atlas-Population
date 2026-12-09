@@ -1,4 +1,4 @@
-# Moved from Atlas with the study (CIV-3184, 2026-11-28).
+# Moved from Atlas with the study (CIV-3184, 2026-11-28), then from Atlas-Editorial to this repo (CIV-4794, 2026-12-09).
 # Population coverage study (CIV-1182): how many people live within a 10-minute walk of frequent service, in
 # Canada and the US. Runs the scripts in docs/research/canada-transit-coverage-2026-09/src, one job per Canadian
 # province and per US state bundle, against Atlas's current published data (read-only).
@@ -66,17 +66,17 @@ jobs:
       BUNDLES_INPUT: ${{ inputs.bundles }}
       REUSE_RUN: ${{ inputs.reuse_run }}
     steps:
-      # CIV-3184: the study lives in Atlas-Editorial; Atlas (public) is checked out as the working root, so the study
+      # CIV-3184/CIV-4794: the study lives in this repo; Atlas (public) is checked out as the working root, so the study
       # code, npm ci and public/data run as they did in Atlas, and the study folder is copied in at its old path.
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -132,17 +132,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      # CIV-3184: the study lives in Atlas-Editorial; Atlas (public) is checked out as the working root, so the study
+      # CIV-3184/CIV-4794: the study lives in this repo; Atlas (public) is checked out as the working root, so the study
       # code, npm ci and public/data run as they did in Atlas, and the study folder is copied in at its old path.
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -164,7 +164,7 @@ jobs:
           get() {
             local file=$1 url=$2
             [ -s "$dir/$file" ] && { echo "cached: $file"; return; }
-            if curl -fsSL --retry 2 -A "Atlas coverage study (github.com/Civic-Minds/Atlas)" -o "$dir/$file" "$url"; then echo "from StatCan: $file"; return; fi
+            if curl -fsSL --retry 2 -A "Atlas coverage study (github.com/Transit-Atlas/Atlas)" -o "$dir/$file" "$url"; then echo "from StatCan: $file"; return; fi
             rm -f "$dir/$file"
             echo "StatCan refused $file; reading the copy in the private archive (research/coverage-inputs/)"
             [ -n "${AWS_ACCESS_KEY_ID:-}" ] || { echo "No read-only R2 keys and StatCan refused. See CLOUD-RUN.md, 'StatCan fallback'."; exit 1; }
@@ -201,17 +201,17 @@ jobs:
       matrix:
         province: ${{ fromJSON(needs.plan.outputs.provinces) }}
     steps:
-      # CIV-3184: the study lives in Atlas-Editorial; Atlas (public) is checked out as the working root, so the study
+      # CIV-3184/CIV-4794: the study lives in this repo; Atlas (public) is checked out as the working root, so the study
       # code, npm ci and public/data run as they did in Atlas, and the study folder is copied in at its old path.
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -261,7 +261,7 @@ jobs:
           fetch() {
             local url=$1 tries=$2 wait=10
             for i in $(seq 1 "$tries"); do
-              curl -fsSL -A "Atlas coverage study (github.com/Civic-Minds/Atlas)" -o "$pbf.partial" "$url" && { mv "$pbf.partial" "$pbf"; return 0; }
+              curl -fsSL -A "Atlas coverage study (github.com/Transit-Atlas/Atlas)" -o "$pbf.partial" "$url" && { mv "$pbf.partial" "$pbf"; return 0; }
               rm -f "$pbf.partial"; [ "$i" -lt "$tries" ] && { echo "Retrying $url in $wait s"; sleep "$wait"; wait=$((wait * 2)); }
             done
             return 1
@@ -294,17 +294,17 @@ jobs:
       matrix:
         bundle: ${{ fromJSON(needs.plan.outputs.bundles) }}
     steps:
-      # CIV-3184: the study lives in Atlas-Editorial; Atlas (public) is checked out as the working root, so the study
+      # CIV-3184/CIV-4794: the study lives in this repo; Atlas (public) is checked out as the working root, so the study
       # code, npm ci and public/data run as they did in Atlas, and the study folder is copied in at its old path.
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -364,17 +364,17 @@ jobs:
       contents: read
       actions: write
     steps:
-      # CIV-3184: the study lives in Atlas-Editorial; Atlas (public) is checked out as the working root, so the study
+      # CIV-3184/CIV-4794: the study lives in this repo; Atlas (public) is checked out as the working root, so the study
       # code, npm ci and public/data run as they did in Atlas, and the study folder is copied in at its old path.
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -419,7 +419,7 @@ jobs:
           retention-days: 3
       - name: Copy the results to the archive bucket and delete scratch artifacts (CIV-3528)
         if: inputs.upload_to_r2
-        uses: ./editorial/.github/actions/archive-results
+        uses: ./study/.github/actions/archive-results
         with:
           study: coverage-study
           paths: reports merged

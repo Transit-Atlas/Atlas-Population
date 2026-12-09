@@ -1,0 +1,64 @@
+# CIV-3528: copy a run's results to the private archive bucket under research/<study>/<run id>/, then delete the run's
+# scratch artifacts so Actions storage (0.5 GB/month on this private repo) holds them only while the run lasts.
+# Scratch artifacts are deleted only after the copy succeeds; without it they expire on their own after 1 day.
+# Needs the R2_RESEARCH_* write key (archive bucket only), passed in by the calling job, and actions: write.
+# Used only when a run is started with upload_to_r2 ticked (default off).
+name: Archive results to R2
+description: Copy result folders to the archive bucket (research/ prefix) and delete this run's scratch artifacts.
+inputs:
+  study:
+    description: 'Folder under research/ in the archive bucket, e.g. coverage-grid.'
+    required: true
+  paths:
+    description: 'Space-separated folders or files to copy.'
+    required: true
+  keep:
+    description: 'Artifact name to keep (the summary a chat reads); every other artifact of this run is deleted after the copy.'
+    required: true
+  account-id:
+    required: true
+  bucket:
+    required: true
+  access-key-id:
+    required: true
+  secret-access-key:
+    required: true
+  github-token:
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Copy to the archive bucket
+      shell: bash
+      env:
+        R2_ACCOUNT_ID: ${{ inputs.account-id }}
+        R2_ARCHIVE_BUCKET_NAME: ${{ inputs.bucket }}
+        AWS_ACCESS_KEY_ID: ${{ inputs.access-key-id }}
+        AWS_SECRET_ACCESS_KEY: ${{ inputs.secret-access-key }}
+        AWS_DEFAULT_REGION: auto
+        STUDY_KEY: ${{ inputs.study }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        set -euo pipefail
+        if [ -z "${AWS_ACCESS_KEY_ID:-}" ] || [ -z "${AWS_SECRET_ACCESS_KEY:-}" ]; then
+          echo "::error::upload_to_r2 is on, but the R2_RESEARCH_ACCESS_KEY_ID / R2_RESEARCH_SECRET_ACCESS_KEY secrets aren't set"; exit 1
+        fi
+        dest="s3://$R2_ARCHIVE_BUCKET_NAME/research/$STUDY_KEY/$GITHUB_RUN_ID"
+        for p in $PATHS; do
+          if [ -d "$p" ]; then aws s3 cp --recursive --only-show-errors --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$p" "$dest/$(basename "$p")"
+          elif [ -f "$p" ]; then aws s3 cp --only-show-errors --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "$p" "$dest/$(basename "$p")"
+          else echo "::warning::$p not found, not copied"; fi
+        done
+        echo "Results copied to research/$STUDY_KEY/$GITHUB_RUN_ID/ in the archive bucket." >> "$GITHUB_STEP_SUMMARY"
+    - name: Delete this run's scratch artifacts
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        KEEP: ${{ inputs.keep }}
+      run: |
+        set -euo pipefail
+        gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" -q '.artifacts[] | "\(.id) \(.name)"' |
+          while read -r id name; do
+            [ "$name" = "$KEEP" ] && continue
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "deleted $name"
+          done

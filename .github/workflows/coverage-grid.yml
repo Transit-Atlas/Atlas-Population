@@ -2,7 +2,7 @@
 # better, for every time period and day type, by state/province and country. One job per state, province and territory,
 # so country totals are whole countries. Read-only against Atlas: the only secrets are the read-only R2 keys (Atlas's
 # published files, and the StatCan fallback copy). Runs only when started by hand, after the hidden-agency check
-# (CIV-3238) has made the checked agencies public. Method and sources: research/canada-transit-coverage-2026-09/GRID.md
+# (CIV-3238) has made the checked agencies public. Method and sources: GRID.md
 # Actions storage (CIV-3528): scratch artifacts keep 1 day, the summary 3; with upload_to_r2 the results go to the
 # private archive bucket (research/ prefix) and the scratch artifacts are deleted at the end of the run.
 name: Coverage grid
@@ -44,13 +44,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -92,13 +92,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -141,7 +141,7 @@ jobs:
         run: |
           set -euo pipefail
           d=$STUDY/data/grid; mkdir -p "$d"
-          ua="Atlas coverage study (github.com/Civic-Minds/Atlas)"
+          ua="Atlas coverage study (github.com/Transit-Atlas/Atlas)"
           # --retry-all-errors: a refused connection (curl 7, Geofabrik in the CIV-3110 full run) is otherwise not retried.
           [ -s "$d/$SLUG.osm.pbf" ] || curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL"
           if [ "$COUNTRY" = us ]; then
@@ -185,13 +185,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          repository: Civic-Minds/Atlas
+          repository: Transit-Atlas/Atlas
           ref: main
       - uses: actions/checkout@v4
         with:
-          path: editorial
+          path: study
       - name: Put the study at its Atlas path
-        run: mkdir -p docs/research && cp -R editorial/research/canada-transit-coverage-2026-09 docs/research/canada-transit-coverage-2026-09
+        run: mkdir -p docs/research/canada-transit-coverage-2026-09 && rsync -a --exclude .git --exclude .github study/ docs/research/canada-transit-coverage-2026-09/
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -212,7 +212,7 @@ jobs:
           retention-days: 3
       - name: Copy the results to the archive bucket and delete scratch artifacts (CIV-3528)
         if: inputs.upload_to_r2
-        uses: ./editorial/.github/actions/archive-results
+        uses: ./study/.github/actions/archive-results
         with:
           study: coverage-grid
           paths: reports merged

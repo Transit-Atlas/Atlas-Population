@@ -10,7 +10,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { atlasJson, graph, nearest, publicMapAgencies, DEFAULT_ATLAS_BASE_URL } from './coverage.mjs';
-import { DISTANCES_M, countryOf, gridCsv, gridForArea, loadAtlasRules, loadMapCode, stopBestTiers } from './grid.mjs';
+import { DISTANCES_M, countryOf, gridCsv, gridForArea, latitudeBand, loadAtlasRules, loadMapCode, stopBestTiers } from './grid.mjs';
 import { PRUID, caBlockPoints, stateFips, usBlockPoints } from './population.mjs';
 
 const run = promisify(execFile);
@@ -18,6 +18,8 @@ const arg = name => { const i = process.argv.indexOf(`--${name}`); return i === 
 const area = arg('area'), indexPath = arg('index'), populationZip = arg('population'), pbf = arg('pbf');
 const out = resolve(arg('out') ?? `output/grid/${String(area).toLowerCase().replace(/\W+/g, '-')}`);
 const osmium = arg('osmium') ?? 'osmium';
+// CIV-3293: --part i/n runs one latitude band of the area's people (merge-grid adds an area's parts together).
+const part = arg('part') ? arg('part').split('/').map(Number) : null;
 const baseUrl = arg('base-url') ?? DEFAULT_ATLAS_BASE_URL;
 if (!area || !indexPath || !populationZip) throw new Error('needs --area, --index and --population (and --pbf where the area has stops)');
 // Every state, province and territory runs, so country totals are whole countries (Nunavut has no Atlas agency yet).
@@ -29,7 +31,8 @@ const index = JSON.parse(await readFile(indexPath, 'utf8'));
 
 // People: every block in the area, covered or not, so totals are the whole state or province.
 const population = country === 'Canada' ? await caBlockPoints(populationZip, area) : { level: 'block (2020)', points: await usBlockPoints(populationZip, area) };
-const pts = population.points;
+const pts = part ? latitudeBand(population.points, part[0], part[1]) : population.points;
+if (part) console.log(`part ${part[0]} of ${part[1]}: ${pts.length} of ${population.points.length} points`);
 const box = pts.reduce((b, p) => [Math.min(b[0], p.point[0]), Math.min(b[1], p.point[1]), Math.max(b[2], p.point[0]), Math.max(b[3], p.point[1])], [Infinity, Infinity, -Infinity, -Infinity]);
 const pad = 0.02; // about 2 km: stops just over the line serve people in the area
 const padded = [box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad];
@@ -97,7 +100,7 @@ const g = graph({ type: 'FeatureCollection', features });
 
 const result = gridForArea({ points: pts, stops, g, nearest, r });
 const provenance = {
-  generatedAt: new Date().toISOString(), area, country,
+  generatedAt: new Date().toISOString(), area, country, part: part ? part.join('/') : null,
   definition: { distancesMetres: DISTANCES_M, tiers: r.tiers, periods: r.periods, days: r.days, rule: 'map filter, read on the trunk where only the trunk passes (map-filter-trunk)', combine: 'each tier counts that tier or better; routes at a stop are not added up', distance: 'walking on OSM streets and paths from the block\'s inside point to the stop' },
   population: { level: population.level, source: country === 'Canada' ? `Statistics Canada 2021 Census, GeoSuite 92-150-X${population.level === 'dissemination block' ? ' and StatCan\'s 2021 block layer (representative points)' : ''} (Open Government Licence - Canada)` : 'US Census 2020, TIGER/Line TABBLOCK20 (public domain)', points: pts.length, total: pts.reduce((s, p) => s + p.population, 0) },
   atlas: { baseUrl, agencies: perAgency },

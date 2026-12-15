@@ -1,0 +1,530 @@
+{
+ "_about": "CIV-5482: the fall-2019 GTFS each agency is read from. A feed with a url is pinned to that public file (source \"url\"). Every other feed is source \"auto\": src/pop-2019-zip.ts finds its zip at run time, in order: the zip behind its published 2019 History period (archive, then the agency config's historyZipUrls), then the Mobility Database datasets (MDB_REFRESH_TOKEN), then Atlas's archive; an agency with none is left out and named (source.json leftOut), not a failed job. Lists settled by the manager 2026-12-13: two-snapshot feeds (fall2019-devterms PASS, cincinnatimetro, metrostlouis, the 8 MTA feeds) plus every public History agency; ctran and nice added 2026-12-14 (Ryan: a will-not-modify clause does not bar worked-out figures). alsoInAreas: areas besides its own region that read an agency (ctran also in Oregon: its Portland-side stops count, as border stops do in the CIV-3110 grid; the area union dedupes against TriMet). rerunAreas: the areas a tag with areas in its name reruns (the summary then merges with the full run's other rows). fallSpan (CIV-5482 full-run fix): a zip that doesn't cover refDate is still taken when its calendar holds a full Mon-Fri week in 1 Sep-30 Nov 2019, read at that week's first weekday (readAt). mdbFeedIds: the agency's other known Mobility Database feeds (older or deprecated ids holding the OpenMobilityData copies of 2019), searched besides the config's. pipelineOverrides: study-only settings for the 2019 read, applied to the runner's index copy only (src/pop-2019-lib.mjs applyPipelineOverrides); config/agencies is never changed. splitAreas: areas run as latitude bands of their people, one job each, summed in the summary (California ran out of memory whole at 12 GB, as in the CIV-3110 grid, CIV-3293). supplemental2019 (CIV-5482 like-for-like fix), keyed by today's supplemental feed URL: { url, dataset } a fall-2019 copy merged into the 2019 read as today's pipeline merges supplementals; { inMainFeed } the 2019 main zip already carries that service; no entry: dropped from 2019 and flagged not like for like.",
+ "refDate": "20191015",
+ "fallSpan": {
+  "start": "20190901",
+  "end": "20191130"
+ },
+ "rerunAreas": ["New York", "Oregon", "Washington"],
+ "alsoInAreas": {"ctran": ["Oregon"]},
+ "splitAreas": {
+  "California": 4
+ },
+ "smoke": [
+  "bigbluebus",
+  "halifax",
+  "ttc"
+ ],
+ "twoSnapshot": [
+  "abqride",
+  "barrie",
+  "bart",
+  "berkshire",
+  "bigbluebus",
+  "brampton",
+  "brockton",
+  "burlington",
+  "caltrain",
+  "cape-cod",
+  "capmetro",
+  "cdta",
+  "cincinnatimetro",
+  "codiac",
+  "communitytransit",
+  "ctran",
+  "cttransit",
+  "ddot",
+  "drt",
+  "exo-laurentides",
+  "gcrta",
+  "halifax",
+  "kern-transit",
+  "kingcountymetro",
+  "kingston",
+  "ladot",
+  "laketran",
+  "madera",
+  "marble-valley",
+  "mbta",
+  "mendocino",
+  "metrobus",
+  "metrostlouis",
+  "mnr",
+  "mta-bus-company",
+  "nfta",
+  "nice",
+  "nyct-bus-bronx",
+  "nyct-bus-brooklyn",
+  "nyct-bus-manhattan",
+  "nyct-bus-queens",
+  "nyct-bus-si",
+  "nyct-subway",
+  "oakville",
+  "pvta",
+  "rgrta",
+  "riovista",
+  "rtd-denver",
+  "rtl",
+  "sacrt",
+  "sdmts",
+  "sonoma-county",
+  "staten-island-ferry",
+  "stm",
+  "sudbury",
+  "thunder-bay",
+  "valleymetro",
+  "vvta",
+  "windsor",
+  "wrta",
+  "ycat",
+  "yrt"
+ ],
+ "feeds": {
+  "abqride": {
+   "source": "auto",
+   "note": "mdb-166:20190811-20191121(dl); mdb-166:20191122-20191125(dl); mdb-166:20191126-20191128(dl)"
+  },
+  "barrie": {
+   "source": "auto",
+   "note": "mdb-3:20190829-20190902(dl); mdb-3:20190903-20190921(dl); mdb-3:20190922-20190922(dl)"
+  },
+  "bart": {
+   "source": "auto",
+   "note": "mdb-53:20190123-20191204(dl)"
+  },
+  "berkshire": {
+   "source": "auto",
+   "note": "mdb-537:20190830-20191220(dl)"
+  },
+  "bigbluebus": {
+   "source": "url",
+   "url": "https://openmobilitydata-data.s3.us-west-1.amazonaws.com/public/feeds/city-of-santa-monica/260/20190828/gtfs.zip",
+   "note": "Mobility Database mdb-37-20190828; History's 2019 period is March"
+  },
+  "brampton": {
+   "source": "auto"
+  },
+  "brockton": {
+   "source": "auto",
+   "note": "mdb-422:20080101-20200108; mdb-422:20140421-20200108; mdb-422:20190705-20190903(dl)"
+  },
+  "burlington": {
+   "source": "auto"
+  },
+  "caltrain": {
+   "source": "auto",
+   "note": "mdb-54:20121001-20231001; mdb-54:20140209-20201003; mdb-54:20140323-20201003"
+  },
+  "cape-cod": {
+   "source": "auto",
+   "note": "mdb-645:20130524-20200923; mdb-645:20190830-20190902(dl); mdb-645:20190903-20190912(dl)"
+  },
+  "capmetro": {
+   "source": "auto",
+   "note": "mdb-150:20190823-20190905(dl); mdb-150:20190906-20190909(dl); mdb-150:20190910-20190911(dl)"
+  },
+  "cdta": {
+   "source": "auto"
+  },
+  "cincinnatimetro": {
+   "source": "auto",
+   "note": "mdb-307:20190826-20190911(dl); mdb-307:20190912-20191009(dl); mdb-307:20191010-20191120(dl)"
+  },
+  "codiac": {
+   "source": "auto",
+   "note": "mdb-1111:20190830-20190902(dl); mdb-1111:20190903-20191230(dl)"
+  },
+  "communitytransit": {
+   "source": "auto"
+  },
+  "cta": {
+   "source": "auto"
+  },
+  "ctran": {
+   "source": "auto"
+  },
+  "cttransit": {
+   "source": "auto",
+   "note": "mdb-553:20190830-20190902(dl); mdb-553:20190903-20191004(dl); mdb-553:20191005-20191112(dl)"
+  },
+  "ddot": {
+   "source": "auto"
+  },
+  "drt": {
+   "source": "auto",
+   "note": "mdb-726:20190829-20191119(dl); mdb-726:20191120-20191216(dl)"
+  },
+  "exo-laurentides": {
+   "source": "auto",
+   "note": "mdb-744:20130804-20301205; mdb-744:20130804-20301205; mdb-744:20130804-20301205"
+  },
+  "gcrta": {
+   "source": "auto"
+  },
+  "grt": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "mdb-721"
+   ],
+   "supplemental2019": {
+    "https://webapps.regionofwaterloo.ca/api/grt-routes/api/staticfeeds/2": {
+     "inMainFeed": true,
+     "note": "Today's supplemental is ION light rail (route 301) alone; the fall-2019 GRT zip (mdb-721) carries 301 ION in its one feed, so 2019 already reads it"
+    }
+   }
+  },
+  "halifax": {
+   "source": "auto"
+  },
+  "hart": {
+   "source": "auto"
+  },
+  "indygo": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "ntd-50050"
+   ]
+  },
+  "kern-transit": {
+   "source": "auto",
+   "note": "mdb-47:20190528-20190908(dl); mdb-47:20190909-20191031(dl); mdb-47:20191101-20200206(dl)"
+  },
+  "kingcountymetro": {
+   "source": "auto"
+  },
+  "kingston": {
+   "source": "auto"
+  },
+  "lacmta": {
+   "source": "auto",
+   "supplemental2019": {
+    "https://gitlab.com/LACMTA/gtfs_rail/raw/master/gtfs_rail.zip": {
+     "url": "https://openmobilitydata-data.s3.us-west-1.amazonaws.com/public/feeds/la-metro/677/20191016/gtfs.zip",
+     "dataset": "mdb-30-20191016",
+     "note": "LA Metro Rail (Mobility Database mdb-30, OpenMobilityData la-metro/677), downloaded 16 Oct 2019: its rolling window 16-30 Oct is the two weeks after the 15 Oct read day, which nextServiceDatesFeedUrls reads"
+    }
+   }
+  },
+  "ladot": {
+   "source": "auto",
+   "note": "mdb-1210:20190712-20191218(dl)"
+  },
+  "laketran": {
+   "source": "auto",
+   "note": "mdb-410:20190516-20191223(dl); mdb-410:20190516-20191223(dl); mdb-410:20190516-20191223(dl)"
+  },
+  "lynx": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "tfs-373"
+   ]
+  },
+  "madera": {
+   "source": "auto",
+   "note": "mdb-572:20190705-20191114(dl); mdb-572:20191115-20191224(dl)"
+  },
+  "marble-valley": {
+   "source": "auto",
+   "note": "mdb-430:20190809-20191224(dl)"
+  },
+  "marta": {
+   "source": "auto"
+  },
+  "mbta": {
+   "source": "auto"
+  },
+  "mendocino": {
+   "source": "auto",
+   "note": "mdb-69:20190222-20190904(dl); mdb-69:20190905-20190906(dl); mdb-69:20190907-20190926(dl)"
+  },
+  "metro-transit": {
+   "source": "auto"
+  },
+  "metrobus": {
+   "source": "auto",
+   "note": "mdb-758:20190805-20190904(dl); mdb-758:20190905-20190915(dl); mdb-758:20190916-20190917(dl)"
+  },
+  "metrostlouis": {
+   "source": "auto",
+   "pipelineOverrides": {
+    "drop": [
+     "sameNameRoutes"
+    ],
+    "add": {
+     "sameNameRoutes": [
+      {
+       "shortName": "1",
+       "longName": "Gold",
+       "name": "1 Gold"
+      },
+      {
+       "shortName": "1",
+       "longName": "Main Street - State Street",
+       "name": "1 Main Street - State Street"
+      },
+      {
+       "shortName": "2",
+       "longName": "Red",
+       "name": "2 Red"
+      },
+      {
+       "shortName": "2",
+       "longName": "Cahokia",
+       "name": "2 Cahokia"
+      },
+      {
+       "shortName": "4",
+       "longName": "Natural Bridge",
+       "name": "4 Natural Bridge"
+      },
+      {
+       "shortName": "4",
+       "longName": "19th & Central",
+       "name": "4 19th & Central"
+      },
+      {
+       "shortName": "5",
+       "longName": "Green",
+       "name": "5 Green"
+      },
+      {
+       "shortName": "5",
+       "longName": "Missouri Ave - ML King",
+       "name": "5 Missouri Ave - ML King"
+      },
+      {
+       "shortName": "8",
+       "longName": "Shaw-Cherokee",
+       "name": "8 Shaw-Cherokee"
+      },
+      {
+       "shortName": "8",
+       "longName": "Alta Sita",
+       "name": "8 Alta Sita"
+      },
+      {
+       "shortName": "9",
+       "longName": "Oakville",
+       "name": "9 Oakville"
+      },
+      {
+       "shortName": "9",
+       "longName": "Washington Park",
+       "name": "9 Washington Park"
+      },
+      {
+       "shortName": "13",
+       "longName": "Union",
+       "name": "13 Union"
+      },
+      {
+       "shortName": "13",
+       "longName": "Caseyville-Marybelle",
+       "name": "13 Caseyville-Marybelle"
+      },
+      {
+       "shortName": "16",
+       "longName": "City Limits",
+       "name": "16 City Limits"
+      },
+      {
+       "shortName": "16",
+       "longName": "St Clair Square",
+       "name": "16 St Clair Square"
+      },
+      {
+       "shortName": "17",
+       "longName": "Mackenzie",
+       "name": "17 Mackenzie"
+      },
+      {
+       "shortName": "17",
+       "longName": "Carlyle Plaza-17th Street",
+       "name": "17 Carlyle Plaza-17th Street"
+      },
+      {
+       "shortName": "21",
+       "longName": "Watson Rd",
+       "name": "21 Watson Rd"
+      },
+      {
+       "shortName": "21",
+       "longName": "Scott AFB-Main Base Shuttle",
+       "name": "21 Scott AFB-Main Base Shuttle"
+      }
+     ]
+    },
+    "why": "today's sameNameRoutes names today's long names (e.g. 2 Cahokia Heights, 13 Caseyville, 16 St. Clair Square); the 2019 feed has 10 numbers shared by two lines each (1, 2, 4, 5, 8, 9, 13, 16, 17, 21, route ids 153xx and 156xx-157xx) under other long names, so the pipeline stopped on 21 (15704, 15315) and then 17. Replaced for the 2019 read by one entry per 2019 line, named short name + long name as the config does."
+   }
+  },
+  "miami-dade-transit": {
+   "source": "auto",
+   "pipelineOverrides": {
+    "drop": [
+     "routeSplits"
+    ],
+    "why": "routeSplits names route 2600 (today's Metrorail Green/Orange), which the 2019 feed does not have"
+   }
+  },
+  "mnr": {
+   "source": "auto",
+   "note": "mdb-524:20190901-20190901(dl); mdb-524:20190902-20190902(dl); mdb-524:20190903-20190903(dl)"
+  },
+  "mta-bus-company": {
+   "source": "auto"
+  },
+  "nashvillemta": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "tfs-220"
+   ]
+  },
+  "nice": {
+   "source": "auto"
+  },
+  "nfta": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "mdb-465"
+   ],
+   "supplemental2019": {
+    "https://metro.nfta.com/__googletransit/rail/google_transit.zip": {
+     "inMainFeed": true,
+     "note": "Today's supplemental is Metro Rail alone; the fall-2019 NFTA zip (mdb-465) carries METRO RAIL in its one feed, so 2019 already reads it"
+    }
+   }
+  },
+  "nyct-bus-bronx": {
+   "source": "auto"
+  },
+  "nyct-bus-brooklyn": {
+   "source": "auto"
+  },
+  "nyct-bus-manhattan": {
+   "source": "auto"
+  },
+  "nyct-bus-queens": {
+   "source": "auto"
+  },
+  "nyct-bus-si": {
+   "source": "auto"
+  },
+  "nyct-subway": {
+   "source": "auto"
+  },
+  "oakville": {
+   "source": "auto",
+   "note": "mdb-725:20190705-20201108(dl)"
+  },
+  "port-authority-pa": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "tfs-274"
+   ]
+  },
+  "pvta": {
+   "source": "auto",
+   "note": "mdb-2416:20190821-20190908(dl); mdb-2416:20190909-20190930(dl); mdb-2416:20191001-20191015(dl)"
+  },
+  "rgrta": {
+   "source": "auto",
+   "note": "mdb-533:20190815-20190905(dl); mdb-533:20190906-20190923(dl); mdb-533:20190924-20191028(dl)"
+  },
+  "riovista": {
+   "source": "auto",
+   "note": "mdb-81:20181206-20191126(dl); mdb-81:20191127-20191208(dl)"
+  },
+  "rtd-denver": {
+   "source": "auto"
+  },
+  "rtl": {
+   "source": "auto",
+   "note": "mdb-751:20190725-20191016(dl); mdb-751:20191017-20191022(dl); mdb-751:20191023-20191211(dl)"
+  },
+  "sacrt": {
+   "source": "auto",
+   "note": "mdb-1296:20190717-20190906(dl); mdb-1296:20190907-20191011(dl); mdb-1296:20191012-20191205(dl)"
+  },
+  "sdmts": {
+   "source": "auto",
+   "note": "mdb-13:20190831-20190912(dl); mdb-13:20190913-20191125(dl); mdb-13:20191126-20191204(dl)"
+  },
+  "septa": {
+   "source": "url",
+   "url": "https://openmobilitydata-data.s3.us-west-1.amazonaws.com/public/feeds/septa/263/20191015/gtfs.zip",
+   "note": "OpenMobilityData septa/263, the bus feed (the Mobility Database lists only septa/262, rail, as tfs-262; mdb-502 starts 2024)",
+   "supplemental2019": {
+    "https://www3.septa.org/developer/google_rail.zip": {
+     "url": "https://openmobilitydata-data.s3.us-west-1.amazonaws.com/public/feeds/septa/262/20191015/gtfs.zip",
+     "dataset": "tfs-262-20191015",
+     "note": "SEPTA Regional Rail (Mobility Database tfs-262, OpenMobilityData septa/262), downloaded 15 Oct 2019, calendar 29 Sep-22 Dec 2019"
+    }
+   }
+  },
+  "sonoma-county": {
+   "source": "auto",
+   "note": "mdb-70:20190829-20190906(dl); mdb-70:20190907-20191126(dl); mdb-70:20191127-20191204(dl)"
+  },
+  "spokane": {
+   "source": "auto"
+  },
+  "staten-island-ferry": {
+   "source": "auto",
+   "note": "mdb-518:20130101-20191231; mdb-518:20140430-20211231; mdb-518:20140430-20211231"
+  },
+  "stm": {
+   "source": "auto"
+  },
+  "sudbury": {
+   "source": "auto",
+   "note": "mdb-737:20190828-20190906(dl); mdb-737:20190907-20190930(dl); mdb-737:20191001-20191001(dl)"
+  },
+  "thunder-bay": {
+   "source": "auto",
+   "note": "mdb-736:20190828-20191004(dl); mdb-736:20191005-20191110(dl); mdb-736:20191111-20191209(dl)"
+  },
+  "translink": {
+   "source": "url",
+   "url": "https://openmobilitydata-data.s3.us-west-1.amazonaws.com/public/feeds/translink-vancouver/29/20191030/gtfs.zip",
+   "note": "OpenMobilityData translink-vancouver/29 (Mobility Database mdb-1222 lists only its 2023 copy)"
+  },
+  "trimet": {
+   "source": "auto"
+  },
+  "ttc": {
+   "source": "auto"
+  },
+  "valleymetro": {
+   "source": "auto",
+   "note": "mdb-147:20190705-20191010(dl); mdb-147:20191011-20191112(dl); mdb-147:20191113-20191219(dl)"
+  },
+  "votran": {
+   "source": "auto",
+   "mdbFeedIds": [
+    "tfs-802"
+   ]
+  },
+  "vvta": {
+   "source": "auto",
+   "note": "mdb-99:20190828-20190917(dl); mdb-99:20190918-20191030(dl); mdb-99:20191031-20191101(dl)"
+  },
+  "windsor": {
+   "source": "auto",
+   "note": "mdb-720:20190831-20190902(dl); mdb-720:20190831-20190902(dl); mdb-720:20190903-20190903(dl)"
+  },
+  "winnipeg": {
+   "source": "auto"
+  },
+  "wrta": {
+   "source": "auto",
+   "note": "mdb-432:20190828-20190917(dl); mdb-432:20190918-20191223(dl)"
+  },
+  "ycat": {
+   "source": "auto",
+   "note": "mdb-17:20120101-20200101; mdb-17:20120101-20200101; mdb-17:20120101-20200101"
+  },
+  "yrt": {
+   "source": "auto"
+  }
+ }
+}

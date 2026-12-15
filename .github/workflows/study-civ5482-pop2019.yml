@@ -1,0 +1,341 @@
+# CIV-5482 study, read-only: people within a 10-minute walk of stops with weekday service every 15 minutes or better
+# across 07:00-19:00, fall-2019 service against today's, on today's population. Each agency's fall-2019 GTFS runs through
+# today's pipeline as a dry run (local disk only); the coverage runs per state or province. Method and terms:
+# scripts/research/coverage-grid/src/pop-2019*.mjs and catalog/pop-2019-feeds.json. An agency with no fall-2019 zip is
+# left out and named (not a failed job), an area with no agency to read is skipped with a note, and the catalog's
+# splitAreas (California) run in latitude bands that the summary adds together.
+# CIV-5836: this study moved here from Atlas. Each job checks out Transit-Atlas/Atlas (public) at the atlas_ref input
+# (default main) for its rules and pipeline, then puts this repo's code at the old Atlas path so it runs as it did there.
+# Starts on a pushed study/civ-5482-pop* tag or by hand (workflow_dispatch). A tag with "smoke" in it runs the catalog's
+# smoke agencies, one with "areas" runs only the catalog's rerunAreas (the summary merges with the full run's other
+# rows), any other runs them all; by hand, the mode input says the same. Results never land in this public repo:
+# artifacts keep for 1 day, nothing goes on the run page, and the workflow can't commit or push. The figures go only to
+# the private R2 archive (upload_to_r2, on unless unticked by hand). Secrets: the read-only R2 keys, the R2 public URL,
+# the Mobility Database token (read-only lists) and, for the archive copy, the R2_RESEARCH_* write key.
+name: "Study: CIV-5482 population near frequent service, 2019 and now"
+
+on:
+  push:
+    tags: ['study/civ-5482-pop*']
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'full runs every agency and area; smoke the catalog''s smoke agencies; areas only the catalog''s rerunAreas.'
+        type: choice
+        options: [full, smoke, areas]
+        default: full
+      atlas_ref:
+        description: 'Atlas branch, tag or commit whose rules and pipeline the study reads. Pin a commit to repeat a run exactly.'
+        required: false
+        default: main
+      upload_to_r2:
+        description: 'Copy the results to the private archive bucket (research/ prefix). Needs the R2_RESEARCH_* write key.'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: study-civ5482-pop2019
+  cancel-in-progress: false
+
+env:
+  STUDY: scripts/research/coverage-grid
+  NODE_OPTIONS: --max-old-space-size=12288
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      agencies: ${{ steps.plan.outputs.agencies }}
+      areas: ${{ steps.plan.outputs.areas }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Transit-Atlas/Atlas
+          ref: ${{ inputs.atlas_ref || 'main' }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: study
+          persist-credentials: false
+      - name: Put the study at its Atlas path
+        run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:agency-index
+      - name: The agencies and areas to run
+        id: plan
+        env:
+          REF: ${{ github.ref_name }}
+          INPUT_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          # A tag's name picks the mode; a by-hand run uses the mode input.
+          mode=${INPUT_MODE:-full}
+          if [ -z "$INPUT_MODE" ]; then [[ "$REF" == *smoke* ]] && mode=smoke; [[ "$REF" == *areas* ]] && mode=areas; fi
+          plan=$(cd $STUDY && node src/pop-2019-plan.mjs --mode "$mode" --index ../../../public/data/index.json)
+          echo "agencies=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).agencies))' "$plan")" >> "$GITHUB_OUTPUT"
+          echo "areas=$(node -e 'console.log(JSON.stringify(JSON.parse(process.argv[1]).areas))' "$plan")" >> "$GITHUB_OUTPUT"
+          echo "$mode: $plan"
+
+  process:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        slug: ${{ fromJSON(needs.plan.outputs.agencies) }}
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ARCHIVE_BUCKET_NAME: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+      # process-gtfs --dry-run drops the R2 keys, so it reads fare-overrides.json from the public URL: the raw bucket
+      # host (as history-rebuild.yml), because the data.transitatlas.fyi default answers a runner with a Cloudflare challenge.
+      R2_PUBLIC_URL: ${{ secrets.R2_PUBLIC_URL }}
+      # The Mobility Database step of pop-2019-zip.ts (the secret the History workflows already use); never printed.
+      MDB_REFRESH_TOKEN: ${{ secrets.MDB_REFRESH_TOKEN }}
+      SLUG: ${{ matrix.slug }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Transit-Atlas/Atlas
+          ref: ${{ inputs.atlas_ref || 'main' }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: study
+          persist-credentials: false
+      - name: Put the study at its Atlas path
+        run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm run build:agency-index
+      - name: The agency's fall-2019 GTFS
+        id: zip
+        run: |
+          set -euo pipefail
+          npx tsx $STUDY/src/pop-2019-zip.ts --slug "$SLUG" --out "$RUNNER_TEMP/zip"
+          # No fall-2019 zip anywhere: the agency is left out (source.json says why), not a failed job.
+          mkdir -p "y2019/$SLUG" && cp "$RUNNER_TEMP/zip/$SLUG.source.json" "y2019/$SLUG/"
+          echo "have=$([ -s "$RUNNER_TEMP/zip/$SLUG.zip" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - name: Today's pipeline on it, as a dry run (writes tmp/process-preview only)
+        if: steps.zip.outputs.have == 'true'
+        run: |
+          set -euo pipefail
+          at=$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).readAt)' "$RUNNER_TEMP/zip/$SLUG.source.json")
+          # Study-only settings, on this runner's index copy only (config/agencies is never changed): each of today's
+          # supplemental feeds is swapped for its fall-2019 copy (LA Metro, SEPTA rail) or dropped where the 2019 main
+          # zip already carries it (GRT ION, NFTA Metro Rail), never merging 2026 service into 2019 (catalog
+          # supplemental2019); the catalog's pipelineOverrides drop or add settings that only fit one year's feed.
+          # source.json records what changed.
+          node $STUDY/src/pop-2019-lib.mjs --apply-overrides "$SLUG" public/data/index.json "$RUNNER_TEMP/zip/$SLUG.source.json"
+          ATLAS_RUN_AT="${at:0:4}-${at:4:2}-${at:6:2}T12:00:00Z" npx tsx pipeline/process-gtfs.ts "$RUNNER_TEMP/zip/$SLUG.zip" "$SLUG" --dry-run 2>&1 | tr '\r' '\n' | grep -E 'Service week|DRY RUN|Error|error' || true
+          cp "tmp/process-preview/$SLUG/$SLUG.json" "tmp/process-preview/$SLUG/$SLUG-stops-meta.json" "$RUNNER_TEMP/zip/$SLUG.source.json" "y2019/$SLUG/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: y2019-${{ matrix.slug }}
+          path: y2019
+          retention-days: 1
+          if-no-files-found: warn
+
+  area:
+    needs: [plan, process]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.areas) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Transit-Atlas/Atlas
+          ref: ${{ inputs.atlas_ref || 'main' }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: study
+          persist-credentials: false
+      - name: Put the study at its Atlas path
+        run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The study reads Atlas's rule files through tsx, so every job that runs it installs packages.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Free disk space and install osmium
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo grep -l -s 'packages.microsoft.com' /etc/apt/sources.list.d/* | xargs -r sudo rm -f
+          sudo apt-get update -qq && sudo apt-get install -y -qq osmium-tool > /dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: y2019-*
+          path: y2019
+          merge-multiple: true
+      - name: Name the area's files
+        id: names
+        env:
+          AREA: ${{ matrix.area }}
+          PART: ${{ matrix.part }}
+          AGENCIES: ${{ matrix.agencies }}
+        run: |
+          cd $STUDY
+          node --input-type=module -e "
+            const { PRUID, stateFips } = await import('./src/population.mjs');
+            const { osmSources } = await import('./src/pop-2019-lib.mjs');
+            const { existsSync } = await import('node:fs');
+            const a = process.env.AREA, part = process.env.PART, slug = a.toLowerCase().replace(/ /g, '-'), ca = PRUID[a] != null;
+            // OSM: Geofabrik, then openstreetmap.fr (Canada: the province, as coverage-grid.yml; US: the state where it has
+            // one, then its Census region's file). US people from the state's TIGER block zip.
+            const [osm, osm2, osm3 = ''] = osmSources(a);
+            const pop = ca ? '' : 'https://www2.census.gov/geo/tiger/TIGER2020/TABBLOCK20/tl_2020_' + stateFips(a) + '_tabblock20.zip';
+            // An area in the catalog's splitAreas runs as one job per latitude band (part i/n).
+            const out = part ? slug + '-part-' + part.replace('/', '-of-') : slug;
+            // No agency here has 2019 files: the area is skipped with a note, without fetching its inputs.
+            const any = process.env.AGENCIES.split(',').some(s => existsSync('../../../y2019/' + s + '/' + s + '.json'));
+            (await import('node:fs')).appendFileSync(process.env.GITHUB_OUTPUT, ['slug=' + slug, 'out=' + out, 'any=' + any, 'country=' + (ca ? 'ca' : 'us'), 'osm=' + osm, 'osm2=' + osm2, 'osm3=' + osm3, 'pop=' + pop, 'month=' + new Date().toISOString().slice(0, 7)].join('\n') + '\n');
+          "
+      - name: Cache the area's inputs (OSM per month; census files never change)
+        if: steps.names.outputs.any == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.STUDY }}/data/grid
+          key: grid-${{ steps.names.outputs.slug }}-${{ steps.names.outputs.month }}
+      - name: Get the inputs
+        if: steps.names.outputs.any == 'true'
+        env:
+          COUNTRY: ${{ steps.names.outputs.country }}
+          OSM_URL: ${{ steps.names.outputs.osm }}
+          OSM_URL_2: ${{ steps.names.outputs.osm2 }}
+          OSM_URL_3: ${{ steps.names.outputs.osm3 }}
+          POP_URL: ${{ steps.names.outputs.pop }}
+          SLUG: ${{ steps.names.outputs.slug }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ARCHIVE_BUCKET_NAME: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          set -euo pipefail
+          d=$STUDY/data/grid; mkdir -p "$d"
+          ua="Atlas coverage study (github.com/Transit-Atlas/Atlas)"
+          # Geofabrik, then openstreetmap.fr (a refused Geofabrik download had no US fallback in full run 1, Connecticut).
+          # A 404 from the second (no state file there) falls through to the third, the Census region's file.
+          if [ ! -s "$d/$SLUG.osm.pbf" ]; then
+            curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL" \
+              || { [ -n "$OSM_URL_2" ] && echo "Geofabrik failed; trying $OSM_URL_2" && curl -fsSL --retry 3 --retry-delay 30 -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL_2"; } \
+              || { [ -n "$OSM_URL_3" ] && echo "trying $OSM_URL_3" && curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL_3"; }
+          fi
+          if [ "$COUNTRY" = us ]; then
+            [ -s "$d/blocks.zip" ] || curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/blocks.zip" "$POP_URL"
+          else
+            f=2021_92-150-X_eng.zip
+            [ -s "$d/$f" ] || curl -fsSL --retry 2 -A "$ua" -o "$d/$f" "https://www12.statcan.gc.ca/census-recensement/2021/geo/aip-pia/geosuite/files-fichiers/$f" \
+              || aws s3 cp --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" "s3://$R2_ARCHIVE_BUCKET_NAME/research/coverage-inputs/$f" "$d/$f"
+            ln -sf "$f" "$d/blocks.zip"
+          fi
+          ls -la "$d"
+      - name: Run the area
+        env:
+          AREA: ${{ matrix.area }}
+          PART: ${{ matrix.part }}
+          AGENCIES: ${{ matrix.agencies }}
+          SLUG: ${{ steps.names.outputs.slug }}
+          OUT: ${{ steps.names.outputs.out }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET_NAME: ${{ secrets.R2_BUCKET_NAME }}
+          R2_RO_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+          R2_RO_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          # Agencies without 2019 files (no fall-2019 zip, or the pipeline failed on it) are left out and named in the
+          # report; an area where none has them writes a skipped note instead of failing.
+          cd $STUDY
+          node src/pop-2019.mjs --area "$AREA" ${PART:+--part "$PART"} --agencies "$AGENCIES" --population data/grid/blocks.zip --pbf "data/grid/$SLUG.osm.pbf" \
+            --y2019 ../../../y2019 --out "output/pop-2019/$OUT"
+          rm -f output/pop-2019/$OUT/*.osm.pbf output/pop-2019/$OUT/*.geojsonseq
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pop2019-area-${{ steps.names.outputs.out }}
+          path: ${{ env.STUDY }}/output/pop-2019
+          retention-days: 1
+          if-no-files-found: warn
+
+  summarize:
+    needs: [plan, area]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Transit-Atlas/Atlas
+          ref: ${{ inputs.atlas_ref || 'main' }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: study
+          persist-credentials: false
+      - name: Put the study at its Atlas path
+        run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The summary adds California's bands together with grid.mjs's band check, which reads Atlas's rule files.
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pop2019-area-*
+          path: reports
+      - name: Agency and area tables
+        # Not on the run page: it is public and outlives the 1-day artifact. The figures are in the artifact only.
+        run: node $STUDY/src/pop-2019-summary.mjs --out merged $(find reports -name pop-2019.json | sort)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pop2019-summary
+          path: merged
+          retention-days: 1
+
+  # The archive copy (CIV-3528): reports and summary to the private bucket, then the run's other scratch artifacts are
+  # deleted. On for a tag push and by default by hand.
+  archive:
+    needs: summarize
+    if: needs.summarize.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_r2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pop2019-*
+          path: reports
+      - uses: ./.github/actions/archive-results
+        with:
+          study: civ-5482-pop-2019
+          paths: reports
+          keep: pop2019-summary
+          account-id: ${{ secrets.R2_ACCOUNT_ID }}
+          bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
+          github-token: ${{ github.token }}

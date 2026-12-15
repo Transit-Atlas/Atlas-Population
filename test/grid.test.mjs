@@ -62,9 +62,9 @@ test('the grid counts people at each distance, tier or better, and keeps the who
 test('agencies not shown publicly are listed by name, with why, and the rest counted', () => {
   const { counted, notCounted } = countedAndNot([
     { slug: 'a', name: 'A', region: 'Ontario' },
-    { slug: 'b', name: 'B', region: 'Texas', hiddenInProduction: true, hiddenReason: 'no route lines' },
-    { slug: 'c', name: 'C', region: 'Île-de-France', hiddenInProduction: true },
-    { slug: 'd', name: 'D', region: 'Ohio', hiddenInProduction: true },
+    { slug: 'b', name: 'B', region: 'Texas', shows: 'mac', hiddenReason: 'no route lines' },
+    { slug: 'c', name: 'C', region: 'Île-de-France', shows: 'mac' },
+    { slug: 'd', name: 'D', region: 'Ohio', shows: 'mac' },
   ]);
   assert.deepEqual(counted.map(a => a.slug), ['a']);
   assert.deepEqual(notCounted.map(a => [a.slug, a.reason]), [['d', 'hidden on the public map'], ['b', 'no route lines']]);
@@ -106,4 +106,38 @@ test('block points page through StatCan\'s layer until the last page', async () 
   const points = await dbRepresentativePoints('35', { fetchImpl, page: 2 });
   assert.deepEqual([...points.keys()], ['1', '2', '3']);
   assert.deepEqual(seen, ['0', '2']);
+});
+
+test('latitude bands split an area\'s people with each point in exactly one band (CIV-3293)', async () => {
+  const { latitudeBand } = await import('../src/grid.mjs');
+  const points = [3, 1, 2, 2, 5, 4, 0, 6].map((lat, k) => ({ point: [0, lat], population: k + 1, area: 'X' }));
+  const bands = [1, 2, 3].map(i => latitudeBand(points, i, 3));
+  assert.equal(bands.flat().length, points.length);
+  assert.equal(bands.flat().reduce((s, p) => s + p.population, 0), points.reduce((s, p) => s + p.population, 0));
+  assert.deepEqual(latitudeBand(points, 1, 1), points);
+  assert.throws(() => latitudeBand(points, 4, 3));
+});
+
+test('merge-grid refuses an area run in bands unless each band is there exactly once (CIV-3293)', async () => {
+  const { bandProblems } = await import('../src/grid.mjs');
+  const band = (i, n = 4) => ({ area: 'California', part: `${i}/${n}` });
+  assert.deepEqual(bandProblems([band(1), band(2), band(3), band(4), { area: 'Oregon', part: null }]), []);
+  assert.deepEqual(bandProblems([band(1), band(2), band(4)]), ['California part 3/4 is missing']);
+  assert.deepEqual(bandProblems([band(1), band(2), band(2), band(3), band(4)]), ['California part 2/4 appears 2 times']);
+  assert.deepEqual(bandProblems([band(1, 2), band(2, 2), { area: 'California', part: null }]), ['California has both a whole run and parts']);
+
+  // The command itself: exits non-zero, names the missing band and writes nothing.
+  const { execFile } = await import('node:child_process');
+  const { mkdtemp, writeFile, stat } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'merge-grid-'));
+  const grid = part => ({ provenance: { area: 'California', part, country: 'United States', population: {}, atlas: { agencies: [] }, generatedAt: '' }, areas: { California: { population: 10, rows: [{ day: 'Weekday', period: 'midday', tier: 15, within: { 200: 1, 400: 2, 600: 3 } }] } } });
+  const files = [];
+  for (const part of ['1/3', '3/3']) { const f = join(dir, `${part.replace('/', '-')}.json`); await writeFile(f, JSON.stringify(grid(part))); files.push(f); }
+  const out = join(dir, 'merged');
+  const result = await new Promise(done => execFile(process.execPath, [new URL('../src/merge-grid.mjs', import.meta.url).pathname, '--out', out, ...files], (error, stdout, stderr) => done({ code: error?.code ?? 0, stderr })));
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /California part 2\/3 is missing/);
+  await assert.rejects(stat(out));
 });

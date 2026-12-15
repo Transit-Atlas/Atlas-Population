@@ -1,6 +1,8 @@
 # US + Canada coverage grid (CIV-3110)
 
-How many people live within 200, 400 and 600 m walking distance of a stop with service every N minutes or better, for every Atlas tier, time period and day type, by state/province and country. It runs as `.github/workflows/coverage-grid.yml` (started by hand, read-only against Atlas). The older metro study (`CLOUD-RUN.md`) is unchanged.
+How many people live within 200, 400 and 600 m walking distance of a stop with service every N minutes or better, for every Atlas tier, time period and day type, by state/province and country. It runs as `.github/workflows/coverage-grid.yml` (started by hand, read-only against Atlas).
+
+CIV-3293: the runs live in the public Atlas repo, where Actions are free; the study's write-up, findings and older metro study stay in the private Atlas-Editorial repo (`research/canada-transit-coverage-2026-09/`). Results are never committed here: artifacts keep for 1 day, and after each run they are copied to Atlas-Editorial and deleted. California runs in latitude bands (`--part i/n`), which merge-grid adds back together; Canadian OSM extracts fall back to openstreetmap.fr when Geofabrik refuses.
 
 ## Ryan's picks (CIV-3110 comments)
 - **A, distance:** walking distance on streets, not straight line (option 2).

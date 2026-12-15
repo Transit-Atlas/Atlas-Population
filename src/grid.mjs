@@ -9,7 +9,8 @@
 // Tiers, periods and day types come from Atlas's own rules (shared/rules/*.ts, loaded with tsx), never typed here. A
 // route's reading in a period is the map's own frequency filter (shared/routeHeadwayFilter.ts), read on the route's trunk
 // where only the trunk passes (the map-filter-trunk rule, CIV-1579), so a stop's tier is the one the map would show.
-import { CANADIAN_REGIONS, US_REGIONS, loadMapCode, publicMapAgencies } from './coverage.mjs';
+import { CANADIAN_REGIONS, US_REGIONS, distance as metres, loadMapCode, publicMapAgencies } from './coverage.mjs';
+import { agencyPreviewOnly, agencyShowsPublicly } from '../../../../shared/agencyShows.ts';
 
 const SHARED = new URL('../../../../shared/', import.meta.url);
 /** Walking distances, metres (Ryan, CIV-3110: "200m, 400m, 600m"). Study parameters, not Atlas values. */
@@ -91,19 +92,12 @@ export const countryOf = region => (CANADIAN_REGIONS.has(region) ? 'Canada' : US
 export function countedAndNot(agencies) {
   const inScope = agencies.filter(a => countryOf(a.region));
   const shown = new Set(publicMapAgencies(inScope).map(a => a.slug));
-  const why = a => a.hiddenReason ?? (a.betaOnly ? 'beta only' : a.staged ? 'staged' : a.hiddenInProduction ? 'hidden on the public map' : 'not shown');
+  const why = a => a.hiddenReason ?? (agencyPreviewOnly(a) ? 'beta only' : a.staged ? 'staged' : !agencyShowsPublicly(a) ? 'hidden on the public map' : 'not shown');
   return {
     counted: inScope.filter(a => shown.has(a.slug)).map(a => ({ slug: a.slug, name: a.name, region: a.region, country: countryOf(a.region) })),
     notCounted: inScope.filter(a => !shown.has(a.slug)).map(a => ({ slug: a.slug, name: a.name, region: a.region, country: countryOf(a.region), reason: why(a) }))
       .sort((x, y) => x.country.localeCompare(y.country) || x.region.localeCompare(y.region) || x.name.localeCompare(y.name)),
   };
-}
-
-const R = 6_371_000;
-export function metres(a, b) {
-  const la1 = a[1] * Math.PI / 180, la2 = b[1] * Math.PI / 180, dLa = la2 - la1, dLo = (b[0] - a[0]) * Math.PI / 180;
-  const h = Math.sin(dLa / 2) ** 2 + Math.cos(la1) * Math.cos(la2) * Math.sin(dLo / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
 }
 
 /** A coarse grid of points, to find what lies within a straight-line distance (walking is never shorter). */
@@ -183,6 +177,43 @@ export function gridCsv(areas, distances = DISTANCES_M) {
     lines.push([JSON.stringify(area), a.population, row.day, row.period, row.tier, ...distances.flatMap(m => [row.within[m], a.population ? (row.within[m] / a.population * 100).toFixed(2) : '0.00'])].join(','));
   }
   return lines.join('\n') + '\n';
+}
+
+/**
+ * CIV-3293: band i of n (1-based) of an area's people, by latitude, each band holding about the same number of points.
+ * Every point falls in exactly one band, so the bands' counts add up to the whole area. California ran out of memory as
+ * one job (CIV-3110); each band keeps only the stops and walkways near its own people.
+ */
+export function latitudeBand(points, i, n) {
+  if (!(Number.isInteger(i) && Number.isInteger(n) && n >= 1 && i >= 1 && i <= n)) throw new Error(`bad part ${i}/${n}`);
+  const lats = points.map(p => p.point[1]).sort((a, b) => a - b);
+  const cut = k => (k <= 0 ? -Infinity : k >= n ? Infinity : lats[Math.floor((k * lats.length) / n)]);
+  const lo = cut(i - 1), hi = cut(i);
+  return points.filter(p => p.point[1] >= lo && p.point[1] < hi);
+}
+
+/**
+ * Problems with an area run in bands, from each grid's provenance ({ area, part: 'i/n' | null }): a band missing (its
+ * job failed; the merge always runs, so the area would read low with no error) or a band given twice (counted twice).
+ * Empty when every split area has each of its bands exactly once.
+ */
+export function bandProblems(provenance) {
+  const byArea = new Map();
+  for (const p of provenance.filter(p => p.part)) {
+    const [i, n] = String(p.part).split('/').map(Number);
+    const a = byArea.get(p.area) ?? { n, seen: [] };
+    a.n = Math.max(a.n, n); a.seen.push(i); byArea.set(p.area, a);
+  }
+  const problems = [];
+  for (const [area, { n, seen }] of byArea) {
+    for (let i = 1; i <= n; i++) {
+      const count = seen.filter(s => s === i).length;
+      if (count === 0) problems.push(`${area} part ${i}/${n} is missing`);
+      if (count > 1) problems.push(`${area} part ${i}/${n} appears ${count} times`);
+    }
+    if (provenance.some(p => p.area === area && !p.part)) problems.push(`${area} has both a whole run and parts`);
+  }
+  return problems;
 }
 
 export { loadMapCode };

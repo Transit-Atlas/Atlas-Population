@@ -4,7 +4,7 @@
 // it shows publicly, and the agencies it doesn't count are listed by name.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { gridCsv } from './grid.mjs';
+import { bandProblems, gridCsv } from './grid.mjs';
 
 const args = process.argv.slice(2);
 const take = name => { const i = args.indexOf(`--${name}`); if (i === -1) return undefined; const v = args[i + 1]; args.splice(i, 2); return v; };
@@ -14,13 +14,22 @@ const grids = await Promise.all(args.map(async f => JSON.parse(await readFile(f,
 
 const areas = {}, countries = {}, provenance = [];
 for (const { provenance: p, areas: a } of grids) {
-  provenance.push({ area: p.area, country: p.country, population: p.population, agencies: p.atlas.agencies.map(x => x.slug), generatedAt: p.generatedAt });
+  provenance.push({ area: p.area, part: p.part ?? null, country: p.country, population: p.population, agencies: p.atlas.agencies.map(x => x.slug), generatedAt: p.generatedAt });
   for (const [name, row] of Object.entries(a)) {
-    areas[name] = row;
+    // CIV-3293: an area run in parts (California) adds its parts' people and counts together.
+    const prev = areas[name];
+    if (prev) { prev.population += row.population; row.rows.forEach((r, i) => { for (const k of Object.keys(r.within)) prev.rows[i].within[k] += r.within[k]; }); }
+    else areas[name] = structuredClone(row);
     const c = (countries[p.country] ??= { population: 0, rows: row.rows.map(r => ({ ...r, within: Object.fromEntries(Object.keys(r.within).map(k => [k, 0])) })) });
     c.population += row.population;
     row.rows.forEach((r, i) => { for (const k of Object.keys(r.within)) c.rows[i].within[k] += r.within[k]; });
   }
+}
+// An area run in bands is merged only when every band is there once: a failed band would make it read low, silently.
+const problems = bandProblems(provenance);
+if (problems.length) {
+  console.error(`Not merged: ${problems.join('; ')}. Rerun the missing band (or drop the extra copy), then merge again.`);
+  process.exit(1);
 }
 const distances = Object.keys(grids[0]?.areas ? Object.values(grids[0].areas)[0].rows[0].within : {}).map(Number);
 await mkdir(out, { recursive: true });

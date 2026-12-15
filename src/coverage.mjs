@@ -1,25 +1,19 @@
 import { createHash, createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
+import { agencyShowsPublicly } from '../../../../shared/agencyShows.ts';
+import { regionsOfCountry } from '../../../../shared/regionCountry.ts';
 
-export const CANADIAN_REGIONS = new Set([
-  'Alberta', 'British Columbia', 'Manitoba', 'New Brunswick', 'Newfoundland',
-  'Newfoundland and Labrador', 'Northwest Territories', 'Nova Scotia', 'Ontario',
-  'Prince Edward Island', 'Quebec', 'Saskatchewan', 'Yukon',
-]);
-
-export const US_REGIONS = new Set([
-  'Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware',
-  'District of Columbia', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa',
-  'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota',
-  'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey',
-  'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon',
-  'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah',
-  'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming', 'Washington DC',
-]);
+// The region-to-country table is shared/regionCountry.ts (Atlas's one copy), never retyped here.
+export const CANADIAN_REGIONS = new Set(regionsOfCountry('Canada'));
+export const US_REGIONS = new Set(regionsOfCountry('United States'));
 
 const PERIODS = ['amPeak', 'midday', 'pmPeak'];
 const HOURS = Array.from({ length: 12 }, (_, i) => String(i + 7));
-const EARTH_RADIUS = 6_371_000;
+// Atlas's own values come from shared/rules/ (rules audit 4.2), never typed here. tsx loads the .ts files under plain node.
+const { tsImport } = await import('tsx/esm/api');
+const SHARED_RULES = new URL('../../../../shared/rules/', import.meta.url);
+const [{ EARTH_RADIUS_M }, { DEFAULT_R2_PUBLIC_URL }] = await Promise.all(['limits.ts', 'paths.ts'].map(f => tsImport(new URL(f, SHARED_RULES).href, import.meta.url)));
+export { EARTH_RADIUS_M };
 
 const num = (value) => {
   if (value == null || String(value).trim() === '') return null;
@@ -27,58 +21,11 @@ const num = (value) => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function pointInGeometry(point, geometry) {
-  const inRing = (ring) => {
-    let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const a = ring[i]; const b = ring[j];
-      if (!a || !b) continue;
-      const hit = ((a[1] > point[1]) !== (b[1] > point[1])) && point[0] < ((b[0] - a[0]) * (point[1] - a[1])) / (b[1] - a[1]) + a[0];
-      if (hit) inside = !inside;
-    }
-    return inside;
-  };
-  const polygon = (rings) => inRing(rings[0]) && !rings.slice(1).some(inRing);
-  if (geometry.type === 'Polygon') return polygon(geometry.coordinates);
-  if (geometry.type === 'MultiPolygon') return geometry.coordinates.some(polygon);
-  return false;
-}
-
-function distance(a, b) {
+export function distance(a, b) {
   const lat1 = a[1] * Math.PI / 180; const lat2 = b[1] * Math.PI / 180;
   const dLat = lat2 - lat1; const dLon = (b[0] - a[0]) * Math.PI / 180;
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) ** 2;
-  return 2 * EARTH_RADIUS * Math.asin(Math.sqrt(h));
-}
-
-function centroid(geometry) {
-  if (geometry.type === 'Point') return geometry.coordinates;
-  const rings = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
-  for (const polygon of rings) {
-    const ring = polygon[0]; let area = 0; let x = 0; let y = 0;
-    for (let i = 0; i < ring.length - 1; i++) {
-      const a = ring[i]; const b = ring[i + 1]; const cross = a[0] * b[1] - b[0] * a[1];
-      area += cross; x += (a[0] + b[0]) * cross; y += (a[1] + b[1]) * cross;
-    }
-    const point = Math.abs(area) < 1e-12 ? ring[0] : [x / (3 * area), y / (3 * area)];
-    if (pointInGeometry(point, geometry)) return point;
-  }
-  const first = rings?.[0]?.[0]?.[0];
-  return first ?? null;
-}
-
-export function populationAreas(collection, populationProperty) {
-  const keys = populationProperty ? [populationProperty] : ['population', 'POP2021', 'POP100', 'Population', 'pop2021'];
-  return collection.features.flatMap((feature, index) => {
-    const props = feature.properties ?? {};
-    const population = keys.map(key => num(props[key])).find(value => value != null);
-    const point = centroid(feature.geometry);
-    if (population == null || population < 0 || !point) return [];
-    return [{
-      id: String(props.DAUID ?? props.DGUID ?? props.GEOID ?? props.GEOID20 ?? props.id ?? props.ID ?? `area-${index + 1}`),
-      population, point, geometry: feature.geometry, properties: props,
-    }];
-  });
+  return 2 * EARTH_RADIUS_M * Math.asin(Math.sqrt(h));
 }
 
 export function metros(collection) {
@@ -121,8 +68,6 @@ export function coverageRule() {
   return rule;
 }
 
-export const MAP_FILTER_PERIODS = PERIODS;
-
 // The map's own code (TypeScript, loaded through tsx from the repository's node_modules), so this study and the map
 // make one decision per route (CIV-1179): the frequency filter and the route grouping the map's lists use.
 const SHARED = new URL('../../../../shared/', import.meta.url);
@@ -130,9 +75,9 @@ let mapCode = null;
 export async function loadMapCode() {
   if (!mapCode) {
     const { tsImport } = await import('tsx/esm/api');
-    const [filter, group, runs] = await Promise.all(['routeHeadwayFilter.ts', 'routeGroupKey.ts', 'stopRuns.ts'].map(file => tsImport(new URL(file, SHARED).href, import.meta.url)));
+    const [filter, normalize, group, runs] = await Promise.all(['routeHeadwayFilter.ts', 'routeFilterNormalize.ts', 'routeGroupKey.ts', 'stopRuns.ts'].map(file => tsImport(new URL(file, SHARED).href, import.meta.url)));
     mapCode = {
-      normalizeRouteFilterFeatures: filter.normalizeRouteFilterFeatures,
+      normalizeRouteFilterFeatures: normalize.normalizeRouteFilterFeatures,
       routePassesHeadwayFilter: filter.routePassesHeadwayFilter,
       featurePassesHeadwayFilter: filter.featurePassesHeadwayFilter,
       routeGroupKey: group.routeGroupKey,
@@ -269,13 +214,13 @@ export function qualifyingRows(features, maxHeadwayMinutes = 15, rule = coverage
   return { rows: result, stopsFor: row => (Array.isArray(row.properties?.stopOrder) ? row.properties.stopOrder.map(String) : []), diagnostics: null };
 }
 
-// #1367: Atlas's published files. Reads from GitHub runners to data.transitatlas.fyi hit Cloudflare
+// #1367: Atlas's published files. Reads from GitHub runners to Atlas's public data host hit Cloudflare
 // bot challenges (403 "Just a moment...") and dropped connections (ECONNRESET / undici "terminated"),
 // so when the workflow passes the read-only R2 keys, files are read straight from the R2 bucket over
 // S3 (signed GET, no extra packages) and Cloudflare's bot checks are out of the path. Without keys
 // (a local run) they come from the public domain. Either way, a thrown network error, including one
 // while reading the body, is retried like an error status, with a long backoff.
-export const DEFAULT_ATLAS_BASE_URL = 'https://data.transitatlas.fyi';
+export const DEFAULT_ATLAS_BASE_URL = DEFAULT_R2_PUBLIC_URL;
 export const ATLAS_FETCH_HEADERS = { 'User-Agent': 'atlas-coverage-study/1.0', Accept: 'application/json' };
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -304,10 +249,10 @@ export async function json(url, { tries = 5, delayMs = 10000, headers = ATLAS_FE
   throw lastError;
 }
 
-// CIV-1179: count only agencies the public map shows. Hidden, beta-only and staged agencies aren't on the
+// CIV-1179: count only agencies the public map shows (the agency's `shows` setting). Hidden, beta-only and staged agencies aren't on the
 // public map (some have no published files at all, and their 404s drew Cloudflare challenges on runners).
 export function publicMapAgencies(agencies) {
-  return agencies.filter(agency => !agency.hiddenInProduction && !agency.betaOnly && !agency.staged);
+  return agencies.filter(agency => agencyShowsPublicly(agency));
 }
 
 const sha256 = data => createHash('sha256').update(data).digest('hex');
@@ -429,73 +374,6 @@ export function nearest(g, point) {
     if (best && radius >= 2 && best.metres < (radius - 1) * 1000) break;
   }
   return best;
-}
-
-function distancesFromStops(g, stops, limit) {
-  const distances = new Array(g.nodes.length).fill(Infinity); const queue = [];
-  const push = item => {
-    queue.push(item);
-    let index = queue.length - 1;
-    while (index > 0) {
-      const parent = Math.floor((index - 1) / 2);
-      if (queue[parent][1] <= queue[index][1]) break;
-      [queue[parent], queue[index]] = [queue[index], queue[parent]];
-      index = parent;
-    }
-  };
-  const pop = () => {
-    const first = queue[0]; const last = queue.pop();
-    if (queue.length && last) {
-      queue[0] = last;
-      let index = 0;
-      while (true) {
-        const left = index * 2 + 1; const right = left + 1; let smallest = index;
-        if (left < queue.length && queue[left][1] < queue[smallest][1]) smallest = left;
-        if (right < queue.length && queue[right][1] < queue[smallest][1]) smallest = right;
-        if (smallest === index) break;
-        [queue[index], queue[smallest]] = [queue[smallest], queue[index]];
-        index = smallest;
-      }
-    }
-    return first;
-  };
-  for (const stop of stops) { const snap = nearest(g, [stop.lon, stop.lat]); if (snap && snap.metres < distances[snap.id]) { distances[snap.id] = snap.metres; push([snap.id, snap.metres]); } }
-  while (queue.length) {
-    const [id, current] = pop(); if (current !== distances[id] || current > limit) continue;
-    for (const [to, edge] of g.nodes[id].edges) { const next = current + edge; if (next <= limit && next < distances[to]) { distances[to] = next; push([to, next]); } }
-  }
-  return distances;
-}
-
-export function calculateReport({ agencies, coverage, population, metroBoundaries, network, metroStops = null, walkMinutes = 10, walkingSpeedMps = 1.4, maxHeadwayMinutes = 15, populationVintage = '2021', populationGeography = 'Statistics Canada dissemination area', populationAssignment = 'Dissemination-area representative point' }) {
-  const stops = coverage.flatMap(item => item.stops);
-  // #1723: a part of a split bundle picks its metros by the whole bundle's stops (metroStops), so the parts' reports
-  // hold the same block groups and merge to the unsplit result.
-  const selected = metroBoundaries.filter(metro => (metroStops ?? stops).some(stop => pointInGeometry([stop.lon, stop.lat], metro.geometry)));
-  const selectedIds = new Set(selected.map(metro => metro.id));
-  const areas = population.flatMap(area => {
-    const metro = selected.find(candidate => pointInGeometry(area.point, candidate.geometry));
-    return metro ? [{ ...area, metro }] : [];
-  });
-  const metroBounds = selected.map(metro => geometryBounds(metro.geometry));
-  const bounds = metroBounds.length ? [Math.min(...metroBounds.map(row => row[0])) - 0.05, Math.min(...metroBounds.map(row => row[1])) - 0.05, Math.max(...metroBounds.map(row => row[2])) + 0.05, Math.max(...metroBounds.map(row => row[3])) + 0.05] : null;
-  const g = graph(network, bounds); const max = walkMinutes * 60 * walkingSpeedMps; const distances = distancesFromStops(g, stops, max);
-  const results = areas.map(area => { const snap = nearest(g, area.point); return { id: area.id, population: area.population, covered: Boolean(snap && distances[snap.id] + snap.metres <= max), cmaId: area.metro.id, cmaName: area.metro.name, geometry: area.geometry, properties: area.properties }; });
-  const byCma = selected.filter(metro => selectedIds.has(metro.id)).map(metro => {
-    const rows = results.filter(row => row.cmaId === metro.id); const total = rows.reduce((sum, row) => sum + row.population, 0); const coveredPopulation = rows.filter(row => row.covered).reduce((sum, row) => sum + row.population, 0);
-    return { id: metro.id, name: metro.name, population: total, coveredPopulation, uncoveredPopulation: total - coveredPopulation, coveredPercent: total ? coveredPopulation / total * 100 : 0 };
-  });
-  const total = byCma.reduce((sum, row) => sum + row.population, 0); const coveredPopulation = byCma.reduce((sum, row) => sum + row.coveredPopulation, 0);
-  return {
-    generatedAt: new Date().toISOString(),
-    definition: { walkMinutes, walkingSpeedMps, frequentHeadwayMinutes: maxHeadwayMinutes, frequentWindow: '07:00–19:00', day: 'Weekday', populationVintage, populationGeography, populationAssignment },
-    scope: { agencyCount: agencies.length, selectedCmaCount: selected.length, selectedCmas: selected.map(({ id, name }) => ({ id, name })), atlasCoveragePopulation: total, coveredPopulation, uncoveredPopulation: total - coveredPopulation, coveredPercent: total ? coveredPopulation / total * 100 : 0 },
-    byCma,
-    agencies: coverage.map(item => ({ slug: item.slug, name: item.name, routeCount: item.routes, qualifyingRouteCount: item.qualifyingRoutes, stopCount: item.stops.length, lastRefreshedAt: item.lastRefreshedAt })),
-    diagnostics: { networkNodeCount: g.nodes.length, networkEdgeCount: g.edges, populationAreaCount: results.length, populationAreasOutsideAtlasCmas: population.length - areas.length },
-    areas: results.map(({ geometry, properties, ...row }) => row),
-    map: { type: 'FeatureCollection', features: results.map(row => ({ type: 'Feature', geometry: row.geometry, properties: { ...row.properties, population: row.population, covered: row.covered, cmaId: row.cmaId, cmaName: row.cmaName } })) },
-  };
 }
 
 export async function readJson(path) { return JSON.parse(await readFile(path, 'utf8')); }

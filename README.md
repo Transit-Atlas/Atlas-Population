@@ -1,14 +1,19 @@
-# Coverage study
+# Atlas Population
 
-Atlas's population coverage study (CIV-1182): how many people live within a 10-minute walk of frequent service, in
-Canada and the US, read from Atlas's published data (read-only). Moved here from Atlas-Editorial on 2026-12-09
-(CIV-4794), with its history; before that it lived in Atlas (CIV-3184).
+Atlas's population research: how many people live within walking distance of frequent transit, in Canada and the US,
+read from Atlas's published data (read-only). The research workflows live here, not in Atlas (CIV-5836); each run checks
+out [Transit-Atlas/Atlas](https://github.com/Transit-Atlas/Atlas) at the `atlas_ref` input (default `main`) for its
+rules and pipeline, and puts this repo's code at the old Atlas path, `scripts/research/coverage-grid`, so it runs as it
+did there. History: Atlas (CIV-3184), then Atlas-Editorial and this repo (CIV-4794), then the studies' own work here.
 
-- `src/`, `test/`, `catalog/`: the study code and its inputs. `npm test` runs the tests.
-- `.github/workflows/coverage-study.yml`: the cloud run (one job per province and US bundle). Plan and costs: [CLOUD-RUN.md](CLOUD-RUN.md).
-- `.github/workflows/coverage-grid.yml`: the grid pass. Method and sources: [GRID.md](GRID.md).
+- `.github/workflows/coverage-grid.yml`: the US and Canada coverage grid, by hand. Method and sources: [GRID.md](GRID.md).
+- `.github/workflows/study-civ5482-pop2019.yml`: the CIV-5482 study, fall-2019 service against today's, on a
+  `study/civ-5482-pop*` tag or by hand.
+- `src/`, `test/`, `catalog/`: the code and its inputs. The tests read Atlas's rule files and agency index, so they run
+  with this repo's folders at `scripts/research/coverage-grid` inside an Atlas checkout (after `npm ci` and
+  `npm run build:agency-index` there), as the workflows do. How to run and what each needs: [CLOUD-RUN.md](CLOUD-RUN.md).
 
-Both workflows check out Transit-Atlas/Atlas as the working root and put this repo at its old Atlas path,
-`docs/research/canada-transit-coverage-2026-09`, so the code runs as it did there.
+The CIV-1182 study this repo used to hold (per-province and US-bundle runs) was retired in CIV-5836: it no longer worked
+against Atlas's current code. It stays in this repo's git history.
 
-The write-ups and summaries stay in Atlas-Editorial: `research/canada-transit-coverage-2026-09/`.
+The write-ups and summaries stay in Atlas-Editorial: `research/`.

@@ -4,10 +4,11 @@ Both workflows start from the Actions tab (the CIV-5482 study also from a pushed
 Atlas's current published data and run on GitHub's free runners because this repo is public. Nothing is committed here.
 
 ## Public-repo rules
-- Every artifact keeps 1 day. Nothing goes on the run summary page.
-- Draft figures reach only the private R2 archive bucket (`research/<study>/<run id>/`), by `upload_to_r2` (on by default
-  for the CIV-5482 study, off for the grid). The copy then deletes the run's other scratch artifacts.
-- Results are read from the archive bucket or the 1-day artifacts, never from the repo.
+- An artifact, a run's log and its summary page are all public here, so none of them holds a figure. The one artifact is
+  the CIV-5482 study's copy of each agency's fall-2019 timetable as the pipeline reads it, kept 1 day.
+- Figures reach only the private R2 archive bucket (`research/<study>/<run id>/`), by `upload_to_r2` (on by default for
+  the CIV-5482 study, off for the grid). Each area copies its own result there, and the summary job reads them back.
+- With `upload_to_r2` off, a run keeps nothing: each area only says whether its result passes (`src/check-grid.mjs`).
 
 ## Inputs
 - `atlas_ref`: the Atlas branch, tag or commit whose rules and pipeline the run reads. Default `main`; pin a commit to
@@ -17,7 +18,7 @@ Atlas's current published data and run on GitHub's free runners because this rep
 
 ## Secrets
 `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ARCHIVE_BUCKET_NAME`, `R2_RO_ACCESS_KEY_ID`, `R2_RO_SECRET_ACCESS_KEY` (read-only keys);
-`R2_RESEARCH_ACCESS_KEY_ID`, `R2_RESEARCH_SECRET_ACCESS_KEY` (archive write, archive job only); for the study also
+`R2_RESEARCH_ACCESS_KEY_ID`, `R2_RESEARCH_SECRET_ACCESS_KEY` (archive write, only for the copy); for the study also
 `R2_PUBLIC_URL` (raw bucket host) and `MDB_REFRESH_TOKEN` (Mobility Database, read-only lists).
 
 ## Cost

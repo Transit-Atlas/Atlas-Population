@@ -7,9 +7,9 @@
 # CIV-5836: the research workflows live in this repo now, not in Atlas. Each job checks out Transit-Atlas/Atlas (public)
 # at the atlas_ref input (default main) for its rules and pipeline, then puts this repo's code at the old Atlas path
 # (scripts/research/coverage-grid) so the study runs as it did there. This repo is public, so:
-# - results are never committed here; every artifact keeps for 1 day only;
-# - nothing goes on the run summary page;
-# - with upload_to_r2 the results go to the private archive bucket, not anywhere public.
+# - results are never committed here, uploaded as an artifact, printed in the log or put on the run summary page;
+# - with upload_to_r2 each job copies its results straight to the private archive bucket. Without it a run only checks
+#   that every area works, and keeps nothing.
 name: "Research: US and Canada coverage grid"
 
 on:
@@ -68,14 +68,6 @@ jobs:
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm run build:agency-index
-      - name: The agencies counted, and the ones not counted, by name
-        run: cd $STUDY && node src/not-counted.mjs --index ../../../public/data/index.json --out output/grid/agencies
-      - uses: actions/upload-artifact@v4
-        with:
-          name: grid-agencies
-          path: ${{ env.STUDY }}/output/grid/agencies
-          retention-days: 1
       - name: Build the job matrix
         id: matrix
         env:
@@ -140,7 +132,10 @@ jobs:
             const ca = PRUID[a] != null;
             const osm = ca ? 'https://download.geofabrik.de/north-america/canada/' + slug + '/' + slug + '-latest.osm.pbf' : 'https://download.geofabrik.de/north-america/us/' + slug + '-latest.osm.pbf';
             // CIV-3293: a second source for Canadian extracts (Geofabrik refused Manitoba in every try, CIV-3110); its names use underscores.
-            const osm2 = ca ? 'https://download.openstreetmap.fr/extracts/north-america/canada/' + slug.replace(/-/g, '_') + '-latest.osm.pbf' : '';
+            // CIV-5859: Geofabrik refused District of Columbia in every try too (run 49486784065). openstreetmap.fr keeps a few US
+            // states under four regional folders; every folder is tried (a 404 fails fast), space-separated.
+            const us2 = ['us-south', 'us-west', 'us-midwest', 'us-northeast'].map(r => 'https://download.openstreetmap.fr/extracts/north-america/' + r + '/' + slug.replace(/-/g, '_') + '-latest.osm.pbf').join(' ');
+            const osm2 = ca ? 'https://download.openstreetmap.fr/extracts/north-america/canada/' + slug.replace(/-/g, '_') + '-latest.osm.pbf' : us2;
             const pop = ca ? '' : tigerBlocksUrl(stateFips(a));
             const out = part ? slug + '-part-' + part.replace('/', '-of-') : slug;
             (await import('node:fs')).appendFileSync(process.env.GITHUB_OUTPUT, ['area=' + a, 'part=' + part, 'slug=' + slug, 'out=' + out, 'country=' + (ca ? 'ca' : 'us'), 'osm=' + osm, 'osm2=' + osm2, 'pop=' + pop, 'month=' + new Date().toISOString().slice(0, 7)].join('\n') + '\n');
@@ -167,9 +162,20 @@ jobs:
           d=$STUDY/data/grid; mkdir -p "$d"
           ua="Atlas coverage study (github.com/Transit-Atlas/Atlas)"
           # --retry-all-errors: a refused connection (curl 7, Geofabrik in the CIV-3110 full run) is otherwise not retried.
-          if [ ! -s "$d/$SLUG.osm.pbf" ]; then
-            curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL" \
-              || { [ -n "$OSM_URL_2" ] && echo "Geofabrik failed; trying $OSM_URL_2" && curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL_2"; }
+          # CIV-5859: Geofabrik, then each mirror (OSM_URL_2, space-separated; plain retries, so a mirror's 404 fails fast). No
+          # extract fails this step by name; it once fell through to a bare osmium "Open failed" in the next step.
+          get_osm() {
+            curl -fsSL --retry 8 --retry-delay 60 --retry-all-errors -A "$ua" -o "$d/$SLUG.osm.pbf" "$OSM_URL" && return 0
+            for u in $OSM_URL_2; do
+              echo "Geofabrik failed; trying $u"
+              curl -fsSL --retry 3 --retry-delay 30 -A "$ua" -o "$d/$SLUG.osm.pbf" "$u" && return 0
+            done
+            return 1
+          }
+          if [ ! -s "$d/$SLUG.osm.pbf" ] && ! get_osm; then
+            rm -f "$d/$SLUG.osm.pbf"
+            echo "::error::No OSM extract for $SLUG: Geofabrik refused the runner and no mirror has it. Rerun this job later (Geofabrik's refusals come and go)."
+            exit 1
           fi
           if [ "$COUNTRY" = us ]; then
             [ -s "$d/blocks.zip" ] || curl -fsSL --retry 5 --retry-delay 30 --retry-all-errors -A "$ua" -o "$d/blocks.zip" "$POP_URL"
@@ -192,20 +198,38 @@ jobs:
           R2_RO_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
         run: |
           cd $STUDY
+          # Its report holds the study's figures, and this log is public: errors only.
           node src/run-grid-area.mjs --area "$AREA" ${PART:+--part "$PART"} --index ../../../public/data/index.json \
-            --population data/grid/blocks.zip --pbf "data/grid/$SLUG.osm.pbf" --out "output/grid/areas/$OUT"
+            --population data/grid/blocks.zip --pbf "data/grid/$SLUG.osm.pbf" --out "output/grid/areas/$OUT" > /dev/null
           rm -f output/grid/areas/$OUT/*.osm.pbf output/grid/areas/$OUT/*.geojsonseq
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Check the result (pass or fail only)
+        env:
+          PART: ${{ steps.names.outputs.part }}
+          OUT: ${{ steps.names.outputs.out }}
+        run: |
+          set -euo pipefail
+          cd $STUDY
+          node src/check-grid.mjs "output/grid/areas/$OUT/grid.json"
+          # A whole area also goes through the merge and the agency list. A latitude band can't be merged alone.
+          if [ -z "$PART" ]; then
+            node src/not-counted.mjs --index ../../../public/data/index.json --out "$RUNNER_TEMP/agencies" > /dev/null
+            node src/merge-grid.mjs --out "$RUNNER_TEMP/merged" --agencies "$RUNNER_TEMP/agencies/agencies.json" "output/grid/areas/$OUT/grid.json" > /dev/null
+            echo "The merge works."
+          fi
+      - name: Copy the result to the private archive
+        if: always() && inputs.upload_to_r2
+        uses: ./study/.github/actions/archive-results
         with:
-          name: grid-${{ steps.names.outputs.out }}
-          path: ${{ env.STUDY }}/output/grid/areas
-          retention-days: 1
-          if-no-files-found: warn
+          study: coverage-grid
+          paths: ${{ env.STUDY }}/output/grid/areas
+          account-id: ${{ secrets.R2_ACCOUNT_ID }}
+          bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
 
   summarize:
     needs: [plan, area]
-    if: always() && needs.plan.result == 'success'
+    if: always() && inputs.upload_to_r2 && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -226,46 +250,29 @@ jobs:
       # The study reads Atlas's rule files through tsx (coverage.mjs), so every job that runs it installs packages
       # (run 46295374738's summarize failed without: "Cannot find package 'tsx'").
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: grid-*
-          path: reports
+      - run: npm run build:agency-index
+      - name: Get the areas' results from the private archive
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ARCHIVE_BUCKET_NAME: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          aws s3 cp --recursive --only-show-errors --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
+            "s3://$R2_ARCHIVE_BUCKET_NAME/research/coverage-grid/$GITHUB_RUN_ID/areas" reports
       - name: Merge by state/province and country
         run: |
           set -euo pipefail
-          node $STUDY/src/merge-grid.mjs --out merged --agencies reports/grid-agencies/agencies.json $(find reports -name grid.json | sort)
-          cp reports/grid-agencies/not-counted.md merged/
-          # Not on the run page: it is public and outlives the 1-day artifact (CIV-3293). The figures are in grid-summary only.
-      - uses: actions/upload-artifact@v4
-        with:
-          name: grid-summary
-          path: merged
-          retention-days: 1
-
-  # The archive copy (CIV-3528): reports to the private bucket, then the run's other scratch artifacts are deleted. Off unless ticked.
-  archive:
-    needs: summarize
-    if: inputs.upload_to_r2 && needs.summarize.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: grid-*
-          path: reports
-      - uses: ./.github/actions/archive-results
+          node $STUDY/src/not-counted.mjs --index public/data/index.json --out agencies > /dev/null
+          node $STUDY/src/merge-grid.mjs --out merged --agencies agencies/agencies.json $(find reports -name grid.json | sort) > /dev/null
+          cp agencies/not-counted.md merged/
+      - name: Copy the merged tables to the private archive
+        uses: ./study/.github/actions/archive-results
         with:
           study: coverage-grid
-          paths: reports
-          keep: grid-summary
+          paths: merged
           account-id: ${{ secrets.R2_ACCOUNT_ID }}
           bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
           access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
           secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
-          github-token: ${{ github.token }}

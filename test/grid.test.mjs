@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { boundedDistances, countedAndNot, gridCsv, gridForArea, slotOf, stopBestTiers } from '../src/grid.mjs';
-import { csvFields, dbRepresentativePoints, geosuiteColumns, readDbf as readDbfForTest, statcanLambertToLonLat } from '../src/population.mjs';
+import { distance } from '../src/coverage.mjs';
+import { boundedDistances, countedAndNot, gridCsv, gridForArea, pointGrid, slotOf, stopBestTiers } from '../src/grid.mjs';
+import { gridProblems } from '../src/check-grid.mjs';
+import { csvFields, csvRows, dbRepresentativePoints, geosuiteColumns, readDbf as readDbfForTest, statcanLambertToLonLat } from '../src/population.mjs';
 
 const r = { tiers: [10, 15, 30], periods: ['amPeak', 'midday'], days: ['Weekday', 'Sunday'] };
 
@@ -82,6 +84,13 @@ test('reads a dBASE table', () => {
   assert.deepEqual(readDbfForTest(buf), [{ POP20: '12', GEOID20: 'abc' }]);
 });
 
+test('reads whole-text CSV records: quoted commas, doubled quotes and a quoted newline stay in their field (CIV-5850)', () => {
+  assert.deepEqual(csvRows('"1001","St. John\'s, NL",12\n"1002","say ""hi""\nnow",5\n'), [
+    ['1001', "St. John's, NL", '12'],
+    ['1002', 'say "hi"\nnow', '5'],
+  ]);
+});
+
 test('reads GeoSuite columns whatever their spelling, and quoted CSV fields', () => {
   assert.deepEqual(csvFields('"1001","St. John\'s, NL",12'), ['1001', "St. John's, NL", '12']);
   assert.deepEqual(geosuiteColumns(['DBuid', 'DBpop2021', 'DBrplat', 'DBrplong', 'PRuid'], 'DB'), { id: 0, pop: 1, lat: 2, lon: 3, pr: 4 });
@@ -140,4 +149,40 @@ test('merge-grid refuses an area run in bands unless each band is there exactly 
   assert.equal(result.code, 1);
   assert.match(result.stderr, /California part 2\/3 is missing/);
   await assert.rejects(stat(out));
+});
+
+// Moved from Atlas's scriptsCopies-5349 test (CIV-5836).
+test('distance is in metres, and pointGrid finds the points within a straight-line distance', () => {
+  assert.equal(distance([-79.4, 43.7], [-79.3, 43.8]), 13717.187209731559);
+  assert.equal(distance([-79.38, 43.65], [-79.381, 43.651]), 137.2500608654037);
+  assert.equal(distance([0, 0], [0, 0]), 0);
+  assert.equal(distance([-122.4, 37.8], [-73.9, 40.7]), 4135564.7405409846);
+  const grid = pointGrid([[-79.38, 43.65], [-79.381, 43.651], [-79.3, 43.8]]);
+  assert.deepEqual(grid.near([-79.38, 43.65], 200).sort(), [0, 1]);
+  assert.deepEqual(grid.near([-79.38, 43.65], 100), [0]);
+});
+
+// CIV-5836: a run that keeps no results still has to say whether they were right.
+test('check-grid passes a whole result and names each fault without a figure', () => {
+  const good = () => ({
+    provenance: { definition: { distancesMetres: [200, 400], tiers: [15], periods: ['midday'], days: ['Weekday', 'Sunday'] }, population: { total: 987 }, atlas: { agencies: [{ slug: 'a' }] } },
+    areas: { Here: { population: 987, rows: [{ within: { 200: 123, 400: 456 } }, { within: { 200: 0, 400: 321 } }] } },
+  });
+  assert.deepEqual(gridProblems(good()), []);
+  const broken = [
+    [g => { g.provenance.population.total = 0; }, /no people/],
+    [g => { g.provenance.atlas.agencies = []; }, /no agencies/],
+    [g => { g.areas = {}; }, /no area/],
+    [g => { g.areas.Here.rows.pop(); }, /rows are missing/],
+    [g => { delete g.areas.Here.rows[0].within[400]; }, /count is missing/],
+    [g => { g.areas.Here.rows[0].within[400] = 988; }, /above the area's people/],
+    [g => { g.areas.Here.rows[0].within[400] = 100; }, /longer walk/],
+    [g => { for (const r of g.areas.Here.rows) r.within = { 200: 0, 400: 0 }; }, /nobody/],
+  ];
+  for (const [breakIt, says] of broken) {
+    const g = good(); breakIt(g);
+    const wrong = gridProblems(g).join('; ');
+    assert.match(wrong, says);
+    assert.doesNotMatch(wrong, /\d/);
+  }
 });

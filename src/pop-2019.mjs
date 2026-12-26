@@ -145,4 +145,5 @@ result.population = {
   areaPeople: people.reduce((s, p) => s + p.population, 0),
 };
 await writeFile(resolve(out, 'pop-2019.json'), `${JSON.stringify(result, null, 2)}\n`);
-console.log(JSON.stringify({ area, part: partArg ?? null, leftOut: leftOut.map(l => l.slug), agencies: result.agencies.map(a => ({ slug: a.slug, people2019: a[2019].people, peopleNow: a.now.people })), total: result.area_total }, null, 2));
+// The run's log is public, so it names no figures: they are in pop-2019.json only (CIV-5836).
+console.log(`${area}${partArg ? ` part ${partArg}` : ''}: ${result.agencies.length} agencies read, ${leftOut.length} left out`);

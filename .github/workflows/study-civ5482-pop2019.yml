@@ -9,8 +9,9 @@
 # Starts on a pushed study/civ-5482-pop* tag or by hand (workflow_dispatch). A tag with "smoke" in it runs the catalog's
 # smoke agencies, one with "areas" runs only the catalog's rerunAreas (the summary merges with the full run's other
 # rows), any other runs them all; by hand, the mode input says the same. Results never land in this public repo:
-# artifacts keep for 1 day, nothing goes on the run page, and the workflow can't commit or push. The figures go only to
-# the private R2 archive (upload_to_r2, on unless unticked by hand). Secrets: the read-only R2 keys, the R2 public URL,
+# the figures go only to the private R2 archive (upload_to_r2, on unless unticked by hand), never into an artifact, the
+# log or the run page, and the workflow can't commit or push. The one artifact, kept 1 day, is each agency's fall-2019
+# timetable as the pipeline reads it, which the area jobs need. Secrets: the read-only R2 keys, the R2 public URL,
 # the Mobility Database token (read-only lists) and, for the archive copy, the R2_RESEARCH_* write key.
 name: "Study: CIV-5482 population near frequent service, 2019 and now"
 
@@ -268,17 +269,20 @@ jobs:
           node src/pop-2019.mjs --area "$AREA" ${PART:+--part "$PART"} --agencies "$AGENCIES" --population data/grid/blocks.zip --pbf "data/grid/$SLUG.osm.pbf" \
             --y2019 ../../../y2019 --out "output/pop-2019/$OUT"
           rm -f output/pop-2019/$OUT/*.osm.pbf output/pop-2019/$OUT/*.geojsonseq
-      - uses: actions/upload-artifact@v4
-        if: always()
+      - name: Copy the result to the private archive
+        if: always() && (github.event_name != 'workflow_dispatch' || inputs.upload_to_r2)
+        uses: ./study/.github/actions/archive-results
         with:
-          name: pop2019-area-${{ steps.names.outputs.out }}
-          path: ${{ env.STUDY }}/output/pop-2019
-          retention-days: 1
-          if-no-files-found: warn
+          study: civ-5482-pop-2019
+          paths: ${{ env.STUDY }}/output/pop-2019
+          account-id: ${{ secrets.R2_ACCOUNT_ID }}
+          bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
+          secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
 
   summarize:
     needs: [plan, area]
-    if: always() && needs.plan.result == 'success'
+    if: always() && needs.plan.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_r2)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -298,44 +302,25 @@ jobs:
           node-version: 24
       # The summary adds California's bands together with grid.mjs's band check, which reads Atlas's rule files.
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: pop2019-area-*
-          path: reports
+      - name: Get the areas' results from the private archive
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ARCHIVE_BUCKET_NAME: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_RO_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_RO_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          aws s3 cp --recursive --only-show-errors --endpoint-url "https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com" \
+            "s3://$R2_ARCHIVE_BUCKET_NAME/research/civ-5482-pop-2019/$GITHUB_RUN_ID/pop-2019" reports
       - name: Agency and area tables
-        # Not on the run page: it is public and outlives the 1-day artifact. The figures are in the artifact only.
+        # The log is public: it names counts of rows only. The figures go to the archive.
         run: node $STUDY/src/pop-2019-summary.mjs --out merged $(find reports -name pop-2019.json | sort)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pop2019-summary
-          path: merged
-          retention-days: 1
-
-  # The archive copy (CIV-3528): reports and summary to the private bucket, then the run's other scratch artifacts are
-  # deleted. On for a tag push and by default by hand.
-  archive:
-    needs: summarize
-    if: needs.summarize.result == 'success' && (github.event_name != 'workflow_dispatch' || inputs.upload_to_r2)
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: pop2019-*
-          path: reports
-      - uses: ./.github/actions/archive-results
+      - name: Copy the tables to the private archive
+        uses: ./study/.github/actions/archive-results
         with:
           study: civ-5482-pop-2019
-          paths: reports
-          keep: pop2019-summary
+          paths: merged
           account-id: ${{ secrets.R2_ACCOUNT_ID }}
           bucket: ${{ secrets.R2_ARCHIVE_BUCKET_NAME }}
           access-key-id: ${{ secrets.R2_RESEARCH_ACCESS_KEY_ID }}
           secret-access-key: ${{ secrets.R2_RESEARCH_SECRET_ACCESS_KEY }}
-          github-token: ${{ github.token }}

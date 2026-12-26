@@ -12,7 +12,8 @@ const study = load('study-civ5482-pop2019.yml');
 for (const [name, wf] of [['coverage-grid', grid], ['civ-5482 study', study]]) {
   const code = strip(wf);
   // An artifact of a public repo is public. The study's area jobs need each agency's fall-2019 timetable as the pipeline
-  // reads it, and that is the only one allowed.
+  // reads it, and those go through a public
+  // artifact until they get a private way: the study mustn't run before then (CLOUD-RUN.md).
   test(`${name}: no result is ever an artifact`, () => {
     const names = [...code.matchAll(/actions\/upload-artifact[^\n]*\n(?:(?!\n      - )[\s\S])*?\n\s+name: ([^\n]+)/g)].map(m => m[1]);
     assert.equal(names.length, code.split('actions/upload-artifact').length - 1);
@@ -103,4 +104,11 @@ test('no figure is printed in a run\'s log', () => {
   }
   const pop = readFileSync(new URL('../src/pop-2019.mjs', import.meta.url), 'utf8');
   for (const line of pop.split('\n').filter(l => /console\./.test(l))) assert.doesNotMatch(line, /people2019|\.people\b|area_total|JSON\.stringify/);
+});
+
+// These jobs hold the archive's write key in a public repo, so a moved tag must never change what they run (Atlas's CIV-5856).
+test("every action is pinned to an exact commit, with its version beside it", () => {
+  for (const wf of [grid, study])
+    for (const [, action] of strip(wf).matchAll(/uses: ([^\n]+)/g))
+      assert.match(action, /^\.\/study\/|^[\w-]+\/[\w-]+@[0-9a-f]{40} # v\d/);
 });

@@ -53,18 +53,18 @@ jobs:
     outputs:
       areas: ${{ steps.matrix.outputs.areas }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Transit-Atlas/Atlas
           ref: ${{ inputs.atlas_ref || 'main' }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: study
           persist-credentials: false
       - name: Put the study at its Atlas path
         run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -98,18 +98,18 @@ jobs:
       matrix:
         area: ${{ fromJSON(needs.plan.outputs.areas) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Transit-Atlas/Atlas
           ref: ${{ inputs.atlas_ref || 'main' }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: study
           persist-credentials: false
       - name: Put the study at its Atlas path
         run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
       - run: npm ci --ignore-scripts --no-audit --no-fund
@@ -141,7 +141,7 @@ jobs:
             (await import('node:fs')).appendFileSync(process.env.GITHUB_OUTPUT, ['area=' + a, 'part=' + part, 'slug=' + slug, 'out=' + out, 'country=' + (ca ? 'ca' : 'us'), 'osm=' + osm, 'osm2=' + osm2, 'pop=' + pop, 'month=' + new Date().toISOString().slice(0, 7)].join('\n') + '\n');
           "
       - name: Cache the area's inputs (OSM per month; census files never change)
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ${{ env.STUDY }}/data/grid
           key: grid-${{ steps.names.outputs.slug }}-${{ steps.names.outputs.month }}
@@ -233,18 +233,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: Transit-Atlas/Atlas
           ref: ${{ inputs.atlas_ref || 'main' }}
           persist-credentials: false
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           path: study
           persist-credentials: false
       - name: Put the study at its Atlas path
         run: mkdir -p "$STUDY" && rsync -a --exclude .git --exclude .github study/ "$STUDY/"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
       # The study reads Atlas's rule files through tsx (coverage.mjs), so every job that runs it installs packages

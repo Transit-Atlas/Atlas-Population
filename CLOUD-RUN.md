@@ -4,8 +4,10 @@ Both workflows start from the Actions tab (the CIV-5482 study also from a pushed
 Atlas's current published data and run on GitHub's free runners because this repo is public. Nothing is committed here.
 
 ## Public-repo rules
-- An artifact, a run's log and its summary page are all public here, so none of them holds a figure. The one artifact is
-  the CIV-5482 study's copy of each agency's fall-2019 timetable as the pipeline reads it, kept 1 day.
+- An artifact, a run's log and its summary page are all public here, so none of them may hold a result.
+- **Don't run the CIV-5482 study yet.** It still passes each agency's fall-2019 timetable, as the pipeline reads it,
+  between its jobs as a public 1-day artifact. Those files hold 2019 frequencies, which count as draft results. They need
+  a private way first (CIV-5836).
 - Figures reach only the private R2 archive bucket (`research/<study>/<run id>/`), by `upload_to_r2` (on by default for
   the CIV-5482 study, off for the grid). Each area copies its own result there, and the summary job reads them back.
 - With `upload_to_r2` off, a run keeps nothing: each area only says whether its result passes (`src/check-grid.mjs`).

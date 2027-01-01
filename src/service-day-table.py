@@ -49,7 +49,7 @@ for slug in wanted:
         med = lambda M, f: st.median(M[k][f] for k in both if M[k][f] is not None)
         total = lambda M, f: sum(M[k][f] for k in both)
         pct = lambda f: f'{total(A, f):,}→{total(B, f):,}'
-        extra.append(f'| {slug} | {a["year"]}→{b["year"]} | {len(both)} | {hm(med(A, "first"))}→{hm(med(B, "first"))} | {pct("evening")} | {pct("late")} |')
+        extra.append(f'| {slug}{" †" if slug == "stm" else ""} | {a["year"]}→{b["year"]} | {len(both)} | {hm(med(A, "first"))}→{hm(med(B, "first"))} | {pct("evening")} | {pct("late")} |')
         tally['last'].append((slug, med(B, 'last') - med(A, 'last')))
         tally['first'].append((slug, med(B, 'first') - med(A, 'first')))
         for f in ('evening', 'late'):
@@ -63,7 +63,7 @@ for slug in wanted:
         both = [k for k in A if k in B]
         share = lambda n: f'{100 * n / len(both):.0f}%' if both else '-'
         table[day].append('| ' + ' | '.join([
-            slug, f'{a["year"]}→{b["year"]}', f'{len(A)}→{len(B)}',
+            slug + (' †' if slug == 'stm' else ''), f'{a["year"]}→{b["year"]}', f'{len(A)}→{len(B)}',
             f'{sum(r["trips"] for r in A.values()):,}→{sum(r["trips"] for r in B.values()):,}',
             f'{hm(st.median(r["last"] for r in A.values()))}→{hm(st.median(r["last"] for r in B.values()))}',
             f'{len(both)}: {hm(st.median(A[k]["last"] for k in both))}→{hm(st.median(B[k]["last"] for k in both))}' if both else '0',
